@@ -83,6 +83,91 @@ completion, ICC open and recursive-tag-load states, validation status, libtiff
 warning/error counts, and the final sandbox result. Cyclic and duplicate
 references are counted and never followed twice.
 
+The TIFF field and the ICC header declaration are reported separately. ICC.1
+defines bytes 0 to 3 as a big-endian profile size that is the exact size of the
+header, tag table, tag data, and final tag padding. The ICC TIFF embedding note
+defines tag 34675 as one UNDEFINED field whose count is the complete embedded
+profile size and directs a TIFF reader to extract that field intact. ColorBleed
+therefore never truncates extraction to the ICC header value.
+
+The legacy JSON fields `bytes` and `sha256` remain aliases for
+`carrierBytes` and `carrierSha256`. Additive evidence reports the raw
+`headerDeclaredProfileBytes`, safely bounded `declaredProfileBytes`,
+`trailingBytes`, hashes for both regions, and `lengthStatus`. A usable declared
+length from 132 bytes through the carrier-field length defines the split. The
+132-byte minimum is the 128-byte header plus the required four-byte tag count.
+A short size word, zero value, value below the 128-byte header, value that omits
+the tag count, or value beyond the carrier is explicitly labeled; for these
+malformed states the safe analysis span remains the complete field and the
+trailing span is zero. This preserves a total byte partition without treating
+an invalid header value as a trusted slice boundary. `lengthStatus` describes
+only the relationship between these lengths, not overall ICC conformance.
+`carrierBytesMultipleOf4`, `headerDeclaredProfileBytesMultipleOf4`, and
+`declaredProfileBytesMultipleOf4` expose ICC.1 size-alignment evidence without
+silently changing any length. `hashesComputed` is false and the hashes are null
+when an operator ceiling intentionally prevents field processing.
+
+The byte relationship can be read as this map:
+
+```text
+TIFF tag 34675: complete carrier field (always extracted intact)
++-- [0, usable ICC header size): header-declared profile
+`-- [usable ICC header size, TIFF field count): trailing carrier data
+```
+
+If the header size is unusable, the complete carrier is the safe analysis span
+and no trailing split is inferred.
+
+| `lengthStatus` | Meaning |
+| --- | --- |
+| `exact` | Usable ICC size equals the TIFF field count |
+| `trailing-carrier-data` | Usable ICC size is smaller than the TIFF field count |
+| `short-header` | The field has fewer than four bytes for the size word |
+| `zero-declared-length` | The ICC size word is zero |
+| `declared-length-below-header` | The ICC size cannot contain its 128-byte header |
+| `declared-length-missing-tag-count` | The ICC size contains the header but not the required tag count |
+| `declared-length-exceeds-carrier` | The ICC size extends beyond the TIFF field count |
+
+When at least 128 bytes are available, `profileHeader` reports the raw and
+display forms of the profile signature, version, profile class, data colour
+space, and PCS. At 132 bytes it also reports the raw tag count, the overflow-safe
+tag-table span, and whether that span fits the carrier and the usable declared
+profile. Display labels come from the linked iccDEV `CIccInfo`; raw unsigned
+values and escaped four-byte signatures remain authoritative.
+
+After iccDEV opens the selected field, `tagDirectory` reports up to 256 parsed
+entries with raw and escaped tag signatures, iccDEV display names, offsets,
+sizes, overflow-safe end offsets, four-byte offset alignment, tag-table
+placement, carrier and declared-profile containment, load state, and loaded tag
+type signatures. It also reports the parsed/reported counts, header-count
+agreement, duplicate signatures observed within the bounded report, and report
+truncation. `iccDevName` and `iccDevTypeName` describe implementation mappings;
+they do not claim ICC registry allocation or specification membership. Those
+are deliberately distinct evidence dimensions, as documented by the registry
+and specification inventory in
+[iccDEV issue 3065](https://github.com/InternationalColorConsortium/iccDEV/issues/3065).
+The AFL/CFL mutation registry owns allocation-range selection; ColorBleed
+retains raw signatures so that an external registry snapshot can classify them
+without changing forensic bytes.
+
+The top-level `telemetry` object reports the TIFF file size, aggregate ICC field
+bytes, fields and bytes hashed, selected bytes staged and published, phase
+timings in monotonic microseconds, child CPU time, and peak resident set size.
+`tiffTraversal` is inclusive of field analysis and selected-field staging;
+`totalChild` is inclusive of traversal, publication, parsing, tag loading, and
+validation. Linux reports `maxResidentSetKb` in KiB. These measurements aid
+debugging and comparative QA; they are not stable benchmark guarantees.
+
+With `--qa-flags`, selected-field flags additionally record complete staging,
+raw declared-size agreement, whether the declared size is structurally usable,
+trailing carrier data, hash completion, ICC header signature validity, and
+tag-table containment. A missing or too-short structure
+is represented by JSON null where a conformance claim cannot be made.
+
+Normative and supporting sources are checked in as
+`../docs/iccDEV/specifications/ICC.1-2022-05.pdf` and
+`../docs/iccDEV/specifications/ICC-Technote-ProfileEmbedding.pdf`.
+
 Limits are 8 GiB virtual memory outside ASan, 120 CPU seconds, 120 wall seconds,
 4 GiB output, 256 unique TIFF directories, 16 nested SubIFD levels, and 20
 libtiff warning/error messages of each kind. The TIFF ICC field uses its natural

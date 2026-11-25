@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <climits>
 #include <cmath>
 #include <cstdarg>
@@ -17,6 +18,7 @@
 #include <fcntl.h>
 #include <string>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
@@ -27,6 +29,7 @@
 #include "IccFileUtil.h"
 #include "IccProfile.h"
 #include "IccProfLibVer.h"
+#include "IccTagBasic.h"
 #include "IccUtil.h"
 #include "ColorBleedSandbox.h"
 
@@ -36,11 +39,23 @@ static constexpr unsigned int kMaxDirectories = 256;
 static constexpr unsigned int kMaxSubIfdDepth = 16;
 static constexpr uint32_t kMaxEmbeddedProfileBytes = UINT32_MAX;
 static constexpr unsigned int kMaxLibTiffMessages = 20;
+static constexpr unsigned int kMaxReportedTags = 256;
 
 enum class OutputMode {
     Verbose,
     Summary,
     EvidenceJson,
+};
+
+enum class IccLengthStatus : uint8_t {
+    NotPresent,
+    Exact,
+    TrailingCarrierData,
+    ShortHeader,
+    ZeroDeclaredLength,
+    DeclaredLengthBelowHeader,
+    DeclaredLengthMissingTagCount,
+    DeclaredLengthExceedsCarrier,
 };
 
 struct TiffDirectoryEvidence {
@@ -57,6 +72,16 @@ struct TiffDirectoryEvidence {
     uint32_t tile_height;
     uint32_t rows_per_strip;
     uint32_t icc_bytes;
+    uint32_t icc_header_declared_bytes;
+    uint32_t icc_declared_profile_bytes;
+    uint32_t icc_trailing_bytes;
+    uint32_t icc_profile_version;
+    uint32_t icc_profile_class;
+    uint32_t icc_data_color_space;
+    uint32_t icc_pcs;
+    uint32_t icc_header_signature;
+    uint32_t icc_tag_count;
+    uint64_t icc_tag_table_bytes_required;
     unsigned int subifd_references;
     uint16_t bits_per_sample;
     uint16_t samples_per_pixel;
@@ -72,8 +97,32 @@ struct TiffDirectoryEvidence {
     bool is_tiled;
     bool codec_available;
     bool has_icc;
+    bool icc_header_declared_available;
+    bool icc_hashes_computed;
     bool icc_too_large;
+    bool icc_profile_header_available;
+    bool icc_header_signature_valid;
+    bool icc_tag_count_available;
+    bool icc_tag_table_within_carrier;
+    bool icc_tag_table_within_declared_profile;
+    IccLengthStatus icc_length_status;
     char icc_sha256[SHA256_DIGEST_LENGTH * 2 + 1];
+    char icc_declared_profile_sha256[SHA256_DIGEST_LENGTH * 2 + 1];
+    char icc_trailing_sha256[SHA256_DIGEST_LENGTH * 2 + 1];
+};
+
+struct IccTagEvidence {
+    uint32_t signature;
+    uint32_t type_signature;
+    uint32_t offset;
+    uint32_t size;
+    uint64_t end_offset;
+    bool type_available;
+    bool loaded;
+    bool offset_aligned;
+    bool offset_at_or_after_tag_table;
+    bool end_within_carrier;
+    bool end_within_declared_profile;
 };
 
 struct TiffEvidence {
@@ -102,8 +151,32 @@ struct TiffEvidence {
     bool depth_limit_reached;
     uint64_t temporary_device;
     uint64_t temporary_inode;
+    uint64_t input_file_bytes;
+    uint64_t icc_carrier_bytes_observed;
+    uint64_t icc_hash_input_bytes;
+    uint64_t selected_bytes_staged;
+    uint64_t selected_bytes_published;
+    uint64_t field_analysis_microseconds;
+    uint64_t stage_microseconds;
+    uint64_t traversal_microseconds;
+    uint64_t publish_microseconds;
+    uint64_t open_microseconds;
+    uint64_t tag_load_microseconds;
+    uint64_t validation_microseconds;
+    uint64_t total_microseconds;
+    uint64_t user_cpu_microseconds;
+    uint64_t system_cpu_microseconds;
+    uint64_t max_resident_set_kb;
+    unsigned int icc_fields_hashed;
+    unsigned int tags_reported;
+    unsigned int duplicate_tag_signatures_observed;
+    bool input_regular_file;
+    bool tag_directory_available;
+    bool tag_report_limit_reached;
+    uint64_t tag_entries_parsed;
     char sha256[SHA256_DIGEST_LENGTH * 2 + 1];
     char temporary_path[PATH_MAX];
+    IccTagEvidence tags[kMaxReportedTags];
     TiffDirectoryEvidence directories[kMaxDirectories];
 };
 
@@ -172,6 +245,84 @@ static const char *LayoutName(const TiffDirectoryEvidence& directory)
     return directory.is_tiled ? "tiled" : "stripped";
 }
 
+static const char *IccLengthStatusName(IccLengthStatus status)
+{
+    switch (status) {
+        case IccLengthStatus::NotPresent: return "not-present";
+        case IccLengthStatus::Exact: return "exact";
+        case IccLengthStatus::TrailingCarrierData: return "trailing-carrier-data";
+        case IccLengthStatus::ShortHeader: return "short-header";
+        case IccLengthStatus::ZeroDeclaredLength: return "zero-declared-length";
+        case IccLengthStatus::DeclaredLengthBelowHeader:
+            return "declared-length-below-header";
+        case IccLengthStatus::DeclaredLengthMissingTagCount:
+            return "declared-length-missing-tag-count";
+        case IccLengthStatus::DeclaredLengthExceedsCarrier:
+            return "declared-length-exceeds-carrier";
+    }
+    return "unknown";
+}
+
+using SteadyClock = std::chrono::steady_clock;
+
+static uint64_t ElapsedMicroseconds(const SteadyClock::time_point& start)
+{
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+        SteadyClock::now() - start).count());
+}
+
+class ScopedMicrosecondTimer {
+public:
+    explicit ScopedMicrosecondTimer(uint64_t *output)
+        : m_output(output), m_start(SteadyClock::now()), m_running(true) {}
+
+    ~ScopedMicrosecondTimer()
+    {
+        Stop();
+    }
+
+    void Stop()
+    {
+        if (m_running && m_output) {
+            *m_output += ElapsedMicroseconds(m_start);
+        }
+        m_running = false;
+    }
+
+private:
+    uint64_t *m_output;
+    SteadyClock::time_point m_start;
+    bool m_running;
+};
+
+static uint32_t ReadBigEndian32(const icUInt8Number *data)
+{
+    return (static_cast<uint32_t>(data[0]) << 24) |
+        (static_cast<uint32_t>(data[1]) << 16) |
+        (static_cast<uint32_t>(data[2]) << 8) |
+        static_cast<uint32_t>(data[3]);
+}
+
+static std::string SignatureJsonText(uint32_t signature)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    std::string result;
+    for (unsigned int shift : {24U, 16U, 8U, 0U}) {
+        unsigned char byte = static_cast<unsigned char>((signature >> shift) & 0xff);
+        if (byte == '"' || byte == '\\') {
+            result += '\\';
+            result += static_cast<char>(byte);
+        } else if (byte >= 0x20 && byte < 0x7f) {
+            result += static_cast<char>(byte);
+        } else {
+            result += "\\u00";
+            result += hex[(byte >> 4) & 0xf];
+            result += hex[byte & 0xf];
+        }
+    }
+    return result;
+}
+
 static std::string JsonEscape(const char *text)
 {
     static const char hex[] = "0123456789ABCDEF";
@@ -221,6 +372,94 @@ static std::string Sha256Hex(const icUInt8Number *data, size_t size)
         result += hex[byte & 0xf];
     }
     return result;
+}
+
+static void AnalyzeIccField(const icUInt8Number *data, uint32_t size,
+                            bool compute_hashes, TiffDirectoryEvidence& directory)
+{
+    // docs/iccDEV/specifications/ICC.1-2022-05.pdf, sections 7.1 and 7.2.2:
+    // the profile starts with a
+    // 128-byte header; bytes 0..3 declare the exact total profile size; the
+    // four-byte tag count at byte 128 begins the tag table.  Keep this
+    // declaration separate from the enclosing TIFF field size so malformed
+    // profiles cannot redefine the byte-exact extraction boundary.
+    directory.has_icc = true;
+    directory.icc_bytes = size;
+    directory.icc_declared_profile_bytes = size;
+    directory.icc_trailing_bytes = 0;
+
+    if (size < 4) {
+        directory.icc_length_status = IccLengthStatus::ShortHeader;
+    } else {
+        directory.icc_header_declared_available = true;
+        directory.icc_header_declared_bytes = ReadBigEndian32(data);
+
+        uint32_t declared = directory.icc_header_declared_bytes;
+        if (!declared) {
+            directory.icc_length_status = IccLengthStatus::ZeroDeclaredLength;
+        } else if (declared < 128) {
+            directory.icc_length_status =
+                IccLengthStatus::DeclaredLengthBelowHeader;
+        } else if (declared < 132) {
+            directory.icc_length_status =
+                IccLengthStatus::DeclaredLengthMissingTagCount;
+        } else if (declared > size) {
+            directory.icc_length_status =
+                IccLengthStatus::DeclaredLengthExceedsCarrier;
+        } else {
+            directory.icc_declared_profile_bytes = declared;
+            directory.icc_trailing_bytes = size - declared;
+            directory.icc_length_status = directory.icc_trailing_bytes
+                ? IccLengthStatus::TrailingCarrierData
+                : IccLengthStatus::Exact;
+        }
+    }
+
+    if (size >= 128) {
+        directory.icc_profile_header_available = true;
+        directory.icc_profile_version = ReadBigEndian32(data + 8);
+        directory.icc_profile_class = ReadBigEndian32(data + 12);
+        directory.icc_data_color_space = ReadBigEndian32(data + 16);
+        directory.icc_pcs = ReadBigEndian32(data + 20);
+        directory.icc_header_signature = ReadBigEndian32(data + 36);
+        directory.icc_header_signature_valid =
+            directory.icc_header_signature == 0x61637370U;
+    }
+    if (size >= 132) {
+        directory.icc_tag_count_available = true;
+        directory.icc_tag_count = ReadBigEndian32(data + 128);
+        directory.icc_tag_table_bytes_required =
+            132ULL + static_cast<uint64_t>(directory.icc_tag_count) * 12ULL;
+        directory.icc_tag_table_within_carrier =
+            directory.icc_tag_table_bytes_required <= size;
+        bool declared_length_usable =
+            directory.icc_length_status == IccLengthStatus::Exact ||
+            directory.icc_length_status == IccLengthStatus::TrailingCarrierData;
+        directory.icc_tag_table_within_declared_profile = declared_length_usable &&
+            directory.icc_tag_table_bytes_required <=
+                directory.icc_declared_profile_bytes;
+    }
+
+    if (!compute_hashes) {
+        return;
+    }
+
+    std::string carrier_digest = Sha256Hex(data, size);
+    std::string declared_digest =
+        Sha256Hex(data, directory.icc_declared_profile_bytes);
+    std::string trailing_digest = Sha256Hex(
+        data + directory.icc_declared_profile_bytes,
+        directory.icc_trailing_bytes);
+    snprintf(directory.icc_sha256, sizeof(directory.icc_sha256), "%s",
+             carrier_digest.c_str());
+    snprintf(directory.icc_declared_profile_sha256,
+             sizeof(directory.icc_declared_profile_sha256), "%s",
+             declared_digest.c_str());
+    snprintf(directory.icc_trailing_sha256,
+             sizeof(directory.icc_trailing_sha256), "%s",
+             trailing_digest.c_str());
+    directory.icc_hashes_computed = !carrier_digest.empty() &&
+        !declared_digest.empty() && !trailing_digest.empty();
 }
 
 static void TiffMessage(bool error, const char *module, const char *format, va_list args)
@@ -442,6 +681,62 @@ static void PrintSanitizedReport(const std::string& report)
     }
 }
 
+static void CaptureTagDirectory(const CIccProfile& profile, TiffEvidence *evidence)
+{
+    evidence->tag_directory_available = true;
+    evidence->tag_entries_parsed = profile.m_Tags.size();
+    const TiffDirectoryEvidence *selected =
+        evidence->selected_directory < evidence->directories_read
+            ? &evidence->directories[evidence->selected_directory] : nullptr;
+    bool declared_length_usable = selected &&
+        (selected->icc_length_status == IccLengthStatus::Exact ||
+         selected->icc_length_status == IccLengthStatus::TrailingCarrierData);
+
+    for (const auto& entry : profile.m_Tags) {
+        if (evidence->tags_reported == kMaxReportedTags) {
+            evidence->tag_report_limit_reached = true;
+            break;
+        }
+        IccTagEvidence& tag = evidence->tags[evidence->tags_reported];
+        tag.signature = entry.TagInfo.sig;
+        tag.offset = entry.TagInfo.offset;
+        tag.size = entry.TagInfo.size;
+        tag.end_offset = static_cast<uint64_t>(tag.offset) + tag.size;
+        tag.offset_aligned = (tag.offset & 3U) == 0;
+        tag.offset_at_or_after_tag_table = selected &&
+            selected->icc_tag_count_available &&
+            tag.offset >= selected->icc_tag_table_bytes_required;
+        tag.end_within_carrier = selected && tag.end_offset <= selected->icc_bytes;
+        tag.end_within_declared_profile = declared_length_usable &&
+            tag.end_offset <= selected->icc_declared_profile_bytes;
+        for (unsigned int i = 0; i < evidence->tags_reported; i++) {
+            if (evidence->tags[i].signature == tag.signature) {
+                evidence->duplicate_tag_signatures_observed++;
+                break;
+            }
+        }
+        evidence->tags_reported++;
+    }
+    evidence->tag_report_limit_reached =
+        evidence->tag_entries_parsed > evidence->tags_reported;
+}
+
+static void CaptureLoadedTagTypes(const CIccProfile& profile, TiffEvidence *evidence)
+{
+    unsigned int index = 0;
+    for (const auto& entry : profile.m_Tags) {
+        if (index == evidence->tags_reported) {
+            break;
+        }
+        IccTagEvidence& tag = evidence->tags[index++];
+        tag.loaded = entry.pTag != nullptr;
+        if (entry.pTag) {
+            tag.type_signature = entry.pTag->GetType();
+            tag.type_available = true;
+        }
+    }
+}
+
 static int DumpIccProfile(const char *profile_path, uint32_t profile_size,
                           OutputMode mode, TiffEvidence *evidence)
 {
@@ -461,12 +756,17 @@ static int DumpIccProfile(const char *profile_path, uint32_t profile_size,
         }
     }
 
-    CIccProfile *profile = OpenIccProfile(profile_path);
+    CIccProfile *profile = nullptr;
+    {
+        ScopedMicrosecondTimer timer(&evidence->open_microseconds);
+        profile = OpenIccProfile(profile_path);
+    }
     if (!profile) {
         fprintf(stderr, "[ColorBleed] ERROR: iccDEV rejected the embedded profile header\n");
         return 4;
     }
     evidence->icc_opened = true;
+    CaptureTagDirectory(*profile, evidence);
 
     if (mode == OutputMode::Verbose) {
         CIccInfo info;
@@ -488,7 +788,13 @@ static int DumpIccProfile(const char *profile_path, uint32_t profile_size,
     if (mode != OutputMode::EvidenceJson) {
         fprintf(stderr, "[ColorBleed] ICC phase: recursively loading all tags\n");
     }
-    if (!profile->ReadTags(profile)) {
+    bool tags_loaded = false;
+    {
+        ScopedMicrosecondTimer timer(&evidence->tag_load_microseconds);
+        tags_loaded = profile->ReadTags(profile);
+    }
+    CaptureLoadedTagTypes(*profile, evidence);
+    if (!tags_loaded) {
         fprintf(stderr, "[ColorBleed] ERROR: iccDEV failed while loading ICC tags\n");
         delete profile;
         return 5;
@@ -496,7 +802,11 @@ static int DumpIccProfile(const char *profile_path, uint32_t profile_size,
     evidence->tags_loaded = true;
 
     std::string report;
-    icValidateStatus status = profile->Validate(report);
+    icValidateStatus status;
+    {
+        ScopedMicrosecondTimer timer(&evidence->validation_microseconds);
+        status = profile->Validate(report);
+    }
     evidence->validation_status = static_cast<int>(status);
     if (mode == OutputMode::Verbose) {
         printf("[ICC] Validation: %s (%d)\n", ValidationName(status), status);
@@ -634,17 +944,27 @@ static int InspectCurrentDirectory(TIFF *tiff, bool is_subifd,
 
     uint32_t profile_size = 0;
     void *profile_bytes = nullptr;
+    // docs/iccDEV/specifications/ICC-Technote-ProfileEmbedding.pdf, TIFF
+    // section: tag 34675 is one
+    // UNDEFINED field, its count is the embedded profile byte count, and the
+    // field is extracted intact.  Analyze the ICC header inside that carrier,
+    // but stage and publish all profile_size bytes returned by libtiff.
     if (TIFFGetField(tiff, TIFFTAG_ICCPROFILE, &profile_size, &profile_bytes) == 1 &&
         profile_bytes && profile_size > 0) {
-        directory.has_icc = true;
-        directory.icc_bytes = profile_size;
         directory.icc_too_large = profile_size > EmbeddedProfileLimit();
         evidence->profile_directories++;
+        evidence->icc_carrier_bytes_observed += profile_size;
         const icUInt8Number *begin = static_cast<const icUInt8Number *>(profile_bytes);
-        if (!directory.icc_too_large) {
-            std::string digest = Sha256Hex(begin, profile_size);
-            snprintf(directory.icc_sha256, sizeof(directory.icc_sha256), "%s",
-                     digest.c_str());
+        {
+            ScopedMicrosecondTimer timer(&evidence->field_analysis_microseconds);
+            AnalyzeIccField(begin, profile_size, !directory.icc_too_large, directory);
+        }
+        if (directory.icc_hashes_computed) {
+            evidence->icc_fields_hashed++;
+            evidence->icc_hash_input_bytes +=
+                static_cast<uint64_t>(profile_size) +
+                directory.icc_declared_profile_bytes +
+                directory.icc_trailing_bytes;
         }
         if (evidence->selected_directory == UINT_MAX) {
             evidence->selected_directory = ordinal;
@@ -655,8 +975,18 @@ static int InspectCurrentDirectory(TIFF *tiff, bool is_subifd,
             }
             if (directory.icc_too_large) {
                 evidence->profile_too_large = true;
-            } else if (!StageProfileFile(dst_path, begin, profile_size, evidence)) {
-                staging_failed = true;
+            } else {
+                bool staged = false;
+                {
+                    ScopedMicrosecondTimer timer(&evidence->stage_microseconds);
+                    staged = StageProfileFile(
+                        dst_path, begin, profile_size, evidence);
+                }
+                if (staged) {
+                    evidence->selected_bytes_staged = profile_size;
+                } else {
+                    staging_failed = true;
+                }
             }
         }
     }
@@ -672,12 +1002,22 @@ static int InspectCurrentDirectory(TIFF *tiff, bool is_subifd,
         printf("\n[TIFF] Directory %u (%s)\n", ordinal, DirectoryKindName(directory));
         PrintEscapedTiffDirectory(tiff, directory);
         if (directory.has_icc) {
-            printf("[TIFF] Directory %u ICC profile: %u bytes sha256=%s%s\n",
+            printf("[TIFF] Directory %u ICC field: carrier=%u bytes sha256=%s "
+                   "header_declared=",
                    ordinal, directory.icc_bytes,
-                   directory.icc_sha256[0] ? directory.icc_sha256 : "not-computed",
+                   directory.icc_sha256[0] ? directory.icc_sha256 : "not-computed");
+            if (directory.icc_header_declared_available) {
+                printf("%u", directory.icc_header_declared_bytes);
+            } else {
+                printf("unavailable");
+            }
+            printf(" bounded_declared=%u trailing=%u length_status=%s%s\n",
+                   directory.icc_declared_profile_bytes,
+                   directory.icc_trailing_bytes,
+                   IccLengthStatusName(directory.icc_length_status),
                    directory.icc_too_large ? " (over limit)" : "");
         } else {
-            printf("[TIFF] Directory %u ICC profile: none\n", ordinal);
+            printf("[TIFF] Directory %u ICC field: none\n", ordinal);
         }
     }
 
@@ -688,6 +1028,7 @@ static int InspectCurrentDirectory(TIFF *tiff, bool is_subifd,
 static int DumpTiff(const char *src_path, const char *dst_path,
                     OutputMode mode, TiffEvidence *evidence)
 {
+    ScopedMicrosecondTimer traversal_timer(&evidence->traversal_microseconds);
     g_tiff_evidence = evidence;
     TIFFSetErrorHandler(TiffErrorHandler);
     TIFFSetWarningHandler(TiffWarningHandler);
@@ -783,6 +1124,7 @@ static int DumpTiff(const char *src_path, const char *dst_path,
     }
     evidence->graph_complete = evidence->main_chain_complete;
     TIFFClose(tiff);
+    traversal_timer.Stop();
 
     if (mode == OutputMode::Verbose) {
         printf("\n[TIFF] Directories read: %u (main=%u SubIFD=%u); "
@@ -818,9 +1160,15 @@ static int DumpTiff(const char *src_path, const char *dst_path,
     }
 
     if (dst_path) {
-        if (!PublishStagedProfile(dst_path, evidence)) {
+        bool published = false;
+        {
+            ScopedMicrosecondTimer timer(&evidence->publish_microseconds);
+            published = PublishStagedProfile(dst_path, evidence);
+        }
+        if (!published) {
             return 7;
         }
+        evidence->selected_bytes_published = evidence->embedded_bytes;
         if (mode == OutputMode::Verbose) {
             printf("[ColorBleed] Extracted %u original ICC bytes to %s sha256=%s\n",
                    evidence->embedded_bytes, icSanitizeConsoleText(dst_path).c_str(),
@@ -870,6 +1218,177 @@ static void PrintJsonFloat(float value)
     } else {
         printf("null");
     }
+}
+
+static void PrintJsonHash(const char *name, const char *value)
+{
+    if (value && value[0]) {
+        printf("\"%s\":\"%s\",", name, value);
+    } else {
+        printf("\"%s\":null,", name);
+    }
+}
+
+static void PrintProfileHeaderJson(const TiffDirectoryEvidence *directory)
+{
+    printf("\"profileHeader\":{");
+    if (!directory || !directory->icc_profile_header_available) {
+        printf("\"available\":false,\"signature\":null,"
+               "\"signatureRaw\":null,\"signatureValid\":null,"
+               "\"versionRaw\":null,\"versionName\":null,"
+               "\"profileClass\":null,\"profileClassRaw\":null,"
+               "\"profileClassName\":null,\"dataColorSpace\":null,"
+               "\"dataColorSpaceRaw\":null,\"dataColorSpaceName\":null,"
+               "\"pcs\":null,\"pcsRaw\":null,\"pcsName\":null,"
+               "\"tagCount\":null,\"tagTableBytesRequired\":null,"
+               "\"tagTableWithinCarrier\":null,"
+               "\"tagTableWithinDeclaredProfile\":null},");
+        return;
+    }
+
+    CIccInfo info;
+    std::string version_name = info.GetVersionName(directory->icc_profile_version);
+    std::string profile_class_name = info.GetProfileClassSigName(
+        static_cast<icProfileClassSignature>(directory->icc_profile_class));
+    std::string data_color_space_name = info.GetColorSpaceSigName(
+        static_cast<icColorSpaceSignature>(directory->icc_data_color_space));
+    std::string pcs_name = info.GetColorSpaceSigName(
+        static_cast<icColorSpaceSignature>(directory->icc_pcs));
+    printf("\"available\":true,\"signature\":\"%s\","
+           "\"signatureRaw\":%u,\"signatureValid\":%s,"
+           "\"versionRaw\":%u,\"versionName\":\"%s\","
+           "\"profileClass\":\"%s\",\"profileClassRaw\":%u,"
+           "\"profileClassName\":\"%s\","
+           "\"dataColorSpace\":\"%s\",\"dataColorSpaceRaw\":%u,"
+           "\"dataColorSpaceName\":\"%s\","
+           "\"pcs\":\"%s\",\"pcsRaw\":%u,\"pcsName\":\"%s\",",
+           SignatureJsonText(directory->icc_header_signature).c_str(),
+           directory->icc_header_signature,
+           directory->icc_header_signature_valid ? "true" : "false",
+           directory->icc_profile_version, JsonEscape(version_name.c_str()).c_str(),
+           SignatureJsonText(directory->icc_profile_class).c_str(),
+           directory->icc_profile_class,
+           JsonEscape(profile_class_name.c_str()).c_str(),
+           SignatureJsonText(directory->icc_data_color_space).c_str(),
+           directory->icc_data_color_space,
+           JsonEscape(data_color_space_name.c_str()).c_str(),
+           SignatureJsonText(directory->icc_pcs).c_str(), directory->icc_pcs,
+           JsonEscape(pcs_name.c_str()).c_str());
+    if (directory->icc_tag_count_available) {
+        printf("\"tagCount\":%u,\"tagTableBytesRequired\":%llu,"
+               "\"tagTableWithinCarrier\":%s,"
+               "\"tagTableWithinDeclaredProfile\":%s},",
+               directory->icc_tag_count,
+               static_cast<unsigned long long>(directory->icc_tag_table_bytes_required),
+               directory->icc_tag_table_within_carrier ? "true" : "false",
+               directory->icc_tag_table_within_declared_profile ? "true" : "false");
+    } else {
+        printf("\"tagCount\":null,\"tagTableBytesRequired\":null,"
+               "\"tagTableWithinCarrier\":null,"
+               "\"tagTableWithinDeclaredProfile\":null},");
+    }
+}
+
+static void PrintIccPrecisionJson(const TiffDirectoryEvidence *directory)
+{
+    if (!directory || !directory->has_icc) {
+        printf("\"carrierBytes\":0,\"carrierSha256\":null,"
+               "\"carrierBytesMultipleOf4\":null,"
+               "\"headerDeclaredProfileBytes\":null,"
+               "\"headerDeclaredProfileBytesMultipleOf4\":null,"
+               "\"declaredProfileBytes\":null,\"declaredProfileSha256\":null,"
+               "\"declaredProfileBytesMultipleOf4\":null,"
+               "\"trailingBytes\":null,\"trailingSha256\":null,"
+               "\"lengthStatus\":\"not-present\",\"hashesComputed\":false,");
+        PrintProfileHeaderJson(directory);
+        return;
+    }
+
+    printf("\"carrierBytes\":%u,", directory->icc_bytes);
+    PrintJsonHash("carrierSha256", directory->icc_sha256);
+    printf("\"carrierBytesMultipleOf4\":%s,",
+           (directory->icc_bytes & 3U) == 0 ? "true" : "false");
+    if (directory->icc_header_declared_available) {
+        printf("\"headerDeclaredProfileBytes\":%u,"
+               "\"headerDeclaredProfileBytesMultipleOf4\":%s,",
+               directory->icc_header_declared_bytes,
+               (directory->icc_header_declared_bytes & 3U) == 0
+                   ? "true" : "false");
+    } else {
+        printf("\"headerDeclaredProfileBytes\":null,"
+               "\"headerDeclaredProfileBytesMultipleOf4\":null,");
+    }
+    printf("\"declaredProfileBytes\":%u,",
+           directory->icc_declared_profile_bytes);
+    PrintJsonHash("declaredProfileSha256",
+                  directory->icc_declared_profile_sha256);
+    printf("\"declaredProfileBytesMultipleOf4\":%s,",
+           (directory->icc_declared_profile_bytes & 3U) == 0
+               ? "true" : "false");
+    printf("\"trailingBytes\":%u,", directory->icc_trailing_bytes);
+    PrintJsonHash("trailingSha256", directory->icc_trailing_sha256);
+    printf("\"lengthStatus\":\"%s\",\"hashesComputed\":%s,",
+           IccLengthStatusName(directory->icc_length_status),
+           directory->icc_hashes_computed ? "true" : "false");
+    PrintProfileHeaderJson(directory);
+}
+
+static void PrintTagDirectoryJson(const TiffEvidence& evidence,
+                                  const TiffDirectoryEvidence *selected)
+{
+    printf("\"tagDirectory\":{\"available\":%s,"
+           "\"parsedEntries\":%llu,\"reportedEntries\":%u,"
+           "\"reportLimit\":%u,\"reportLimitReached\":%s,"
+           "\"duplicateSignaturesObserved\":%u,",
+           evidence.tag_directory_available ? "true" : "false",
+           static_cast<unsigned long long>(evidence.tag_entries_parsed),
+           evidence.tags_reported, kMaxReportedTags,
+           evidence.tag_report_limit_reached ? "true" : "false",
+           evidence.duplicate_tag_signatures_observed);
+    if (selected && selected->icc_tag_count_available &&
+        evidence.tag_directory_available) {
+        printf("\"headerCountMatchesParsed\":%s,",
+               selected->icc_tag_count == evidence.tag_entries_parsed
+                   ? "true" : "false");
+    } else {
+        printf("\"headerCountMatchesParsed\":null,");
+    }
+    printf("\"entries\":[");
+    CIccInfo info;
+    for (unsigned int i = 0; i < evidence.tags_reported; i++) {
+        const IccTagEvidence& tag = evidence.tags[i];
+        const char *tag_name_value = info.GetTagSigName(
+            static_cast<icTagSignature>(tag.signature));
+        std::string tag_name = tag_name_value ? tag_name_value : "Unknown";
+        printf("%s{\"index\":%u,\"signature\":\"%s\","
+               "\"signatureRaw\":%u,\"iccDevName\":\"%s\","
+               "\"offset\":%u,\"size\":%u,\"endOffset\":%llu,"
+               "\"offsetAligned\":%s,\"offsetAtOrAfterTagTable\":%s,"
+               "\"endWithinCarrier\":%s,"
+               "\"endWithinDeclaredProfile\":%s,\"loaded\":%s,",
+               i ? "," : "", i, SignatureJsonText(tag.signature).c_str(),
+               tag.signature, JsonEscape(tag_name.c_str()).c_str(),
+               tag.offset, tag.size,
+               static_cast<unsigned long long>(tag.end_offset),
+               tag.offset_aligned ? "true" : "false",
+               tag.offset_at_or_after_tag_table ? "true" : "false",
+               tag.end_within_carrier ? "true" : "false",
+               tag.end_within_declared_profile ? "true" : "false",
+               tag.loaded ? "true" : "false");
+        if (tag.type_available) {
+            const char *type_name_value = info.GetTagTypeSigName(
+                static_cast<icTagTypeSignature>(tag.type_signature));
+            std::string type_name = type_name_value ? type_name_value : "Unknown";
+            printf("\"typeSignature\":\"%s\",\"typeSignatureRaw\":%u,"
+                   "\"iccDevTypeName\":\"%s\"}",
+                   SignatureJsonText(tag.type_signature).c_str(),
+                   tag.type_signature, JsonEscape(type_name.c_str()).c_str());
+        } else {
+            printf("\"typeSignature\":null,\"typeSignatureRaw\":null,"
+                   "\"iccDevTypeName\":null}");
+        }
+    }
+    printf("]},");
 }
 
 static void PrintEvidenceJson(const char *src_path, const char *dst_path,
@@ -960,6 +1479,7 @@ static void PrintEvidenceJson(const char *src_path, const char *dst_path,
         } else {
             printf("\"sha256\":null,");
         }
+        PrintIccPrecisionJson(&directory);
         printf("\"tooLarge\":%s}}", directory.icc_too_large ? "true" : "false");
     }
     printf("]},");
@@ -970,6 +1490,11 @@ static void PrintEvidenceJson(const char *src_path, const char *dst_path,
     } else {
         printf("\"sha256\":null,");
     }
+    const TiffDirectoryEvidence *selected_directory =
+        evidence.selected_directory < evidence.directories_read
+            ? &evidence.directories[evidence.selected_directory] : nullptr;
+    PrintIccPrecisionJson(selected_directory);
+    PrintTagDirectoryJson(evidence, selected_directory);
     printf("\"extracted\":%s,\"opened\":%s,\"tagsLoaded\":%s,",
            evidence.extraction_complete ? "true" : "false",
            evidence.icc_opened ? "true" : "false",
@@ -986,19 +1511,132 @@ static void PrintEvidenceJson(const char *src_path, const char *dst_path,
         printf("\"imageMetadataOnly\":true,\"decodedPixels\":0,\"decodedBytes\":0,"
                "\"extractionPreservesSourceBytes\":true,"
                "\"byteExactExtraction\":%s,\"artifactPublished\":%s,"
+               "\"selectedFieldStagedComplete\":%s,"
                "\"geometryReported\":true,\"directoryGraphComplete\":%s,"
                "\"mainChainComplete\":%s,\"subIfdTraversalComplete\":%s,"
                "\"directoryLimitReached\":%s,\"depthLimitReached\":%s,"
-               "\"cycleReferencesObserved\":%s},",
+               "\"cycleReferencesObserved\":%s,",
                evidence.extraction_complete ? "true" : "false",
                evidence.extraction_complete ? "true" : "false",
+               selected_directory && evidence.selected_bytes_staged ==
+                       selected_directory->icc_bytes ? "true" : "false",
                evidence.graph_complete ? "true" : "false",
                evidence.main_chain_complete ? "true" : "false",
                evidence.subifd_traversal_complete ? "true" : "false",
                evidence.directory_limit_reached ? "true" : "false",
                evidence.depth_limit_reached ? "true" : "false",
                evidence.cycle_references ? "true" : "false");
+        if (selected_directory) {
+            bool declared_length_usable =
+                selected_directory->icc_length_status == IccLengthStatus::Exact ||
+                selected_directory->icc_length_status ==
+                    IccLengthStatus::TrailingCarrierData;
+            bool trailing_observed = selected_directory->icc_length_status ==
+                IccLengthStatus::TrailingCarrierData;
+            if (selected_directory->icc_header_declared_available) {
+                printf("\"declaredLengthMatchesCarrier\":%s,",
+                       selected_directory->icc_header_declared_bytes ==
+                               selected_directory->icc_bytes
+                           ? "true" : "false");
+            } else {
+                printf("\"declaredLengthMatchesCarrier\":null,");
+            }
+            printf("\"declaredLengthUsable\":%s,"
+                   "\"trailingCarrierDataObserved\":%s,"
+                   "\"fieldHashesComputed\":%s,",
+                   declared_length_usable ? "true" : "false",
+                   trailing_observed ? "true" : "false",
+                   selected_directory->icc_hashes_computed ? "true" : "false");
+            if (selected_directory->icc_profile_header_available) {
+                printf("\"profileHeaderSignatureValid\":%s,",
+                       selected_directory->icc_header_signature_valid
+                           ? "true" : "false");
+            } else {
+                printf("\"profileHeaderSignatureValid\":null,");
+            }
+            if (selected_directory->icc_tag_count_available) {
+                printf("\"tagTableWithinCarrier\":%s,"
+                       "\"tagTableWithinDeclaredProfile\":%s,",
+                       selected_directory->icc_tag_table_within_carrier
+                           ? "true" : "false",
+                       selected_directory->icc_tag_table_within_declared_profile
+                           ? "true" : "false");
+            } else {
+                printf("\"tagTableWithinCarrier\":null,"
+                       "\"tagTableWithinDeclaredProfile\":null,");
+            }
+            if (evidence.tag_directory_available) {
+                bool offsets_aligned = true;
+                bool tags_within_carrier = true;
+                bool tags_within_declared = true;
+                for (unsigned int i = 0; i < evidence.tags_reported; i++) {
+                    offsets_aligned = offsets_aligned &&
+                        evidence.tags[i].offset_aligned;
+                    tags_within_carrier = tags_within_carrier &&
+                        evidence.tags[i].end_within_carrier;
+                    tags_within_declared = tags_within_declared &&
+                        evidence.tags[i].end_within_declared_profile;
+                }
+                printf("\"tagDirectoryReportComplete\":%s,"
+                       "\"reportedTagOffsetsAligned\":%s,"
+                       "\"reportedTagsWithinCarrier\":%s,"
+                       "\"reportedTagsWithinDeclaredProfile\":%s},",
+                       evidence.tag_report_limit_reached ? "false" : "true",
+                       offsets_aligned ? "true" : "false",
+                       tags_within_carrier ? "true" : "false",
+                       tags_within_declared ? "true" : "false");
+            } else {
+                printf("\"tagDirectoryReportComplete\":null,"
+                       "\"reportedTagOffsetsAligned\":null,"
+                       "\"reportedTagsWithinCarrier\":null,"
+                       "\"reportedTagsWithinDeclaredProfile\":null},");
+            }
+        } else {
+            printf("\"declaredLengthMatchesCarrier\":null,"
+                   "\"declaredLengthUsable\":null,"
+                   "\"trailingCarrierDataObserved\":null,"
+                   "\"fieldHashesComputed\":false,"
+                   "\"profileHeaderSignatureValid\":null,"
+                   "\"tagTableWithinCarrier\":null,"
+                   "\"tagTableWithinDeclaredProfile\":null,"
+                   "\"tagDirectoryReportComplete\":null,"
+                   "\"reportedTagOffsetsAligned\":null,"
+                   "\"reportedTagsWithinCarrier\":null,"
+                   "\"reportedTagsWithinDeclaredProfile\":null},");
+        }
     }
+    printf("\"telemetry\":{");
+    if (evidence.input_regular_file) {
+        printf("\"inputFileBytes\":%llu,",
+               static_cast<unsigned long long>(evidence.input_file_bytes));
+    } else {
+        printf("\"inputFileBytes\":null,");
+    }
+    printf("\"iccCarrierBytesObserved\":%llu,\"iccFieldsHashed\":%u,"
+           "\"iccHashInputBytes\":%llu,\"selectedBytesStaged\":%llu,"
+           "\"selectedBytesPublished\":%llu,\"timingMicroseconds\":{"
+           "\"fieldAnalysis\":%llu,\"staging\":%llu,"
+           "\"tiffTraversal\":%llu,\"publication\":%llu,"
+           "\"iccOpen\":%llu,\"tagLoad\":%llu,\"validation\":%llu,"
+           "\"totalChild\":%llu},\"resourceUsage\":{"
+           "\"userCpuMicroseconds\":%llu,\"systemCpuMicroseconds\":%llu,"
+           "\"maxResidentSetKb\":%llu}},",
+           static_cast<unsigned long long>(evidence.icc_carrier_bytes_observed),
+           evidence.icc_fields_hashed,
+           static_cast<unsigned long long>(evidence.icc_hash_input_bytes),
+           static_cast<unsigned long long>(evidence.selected_bytes_staged),
+           static_cast<unsigned long long>(evidence.selected_bytes_published),
+           static_cast<unsigned long long>(evidence.field_analysis_microseconds),
+           static_cast<unsigned long long>(evidence.stage_microseconds),
+           static_cast<unsigned long long>(evidence.traversal_microseconds),
+           static_cast<unsigned long long>(evidence.publish_microseconds),
+           static_cast<unsigned long long>(evidence.open_microseconds),
+           static_cast<unsigned long long>(evidence.tag_load_microseconds),
+           static_cast<unsigned long long>(evidence.validation_microseconds),
+           static_cast<unsigned long long>(evidence.total_microseconds),
+           static_cast<unsigned long long>(evidence.user_cpu_microseconds),
+           static_cast<unsigned long long>(evidence.system_cpu_microseconds),
+           static_cast<unsigned long long>(evidence.max_resident_set_kb));
     printf("\"sandbox\":{");
     printf("\"exitCode\":%d,\"signal\":%d,\"timedOut\":%s,",
            result.exit_code, result.signal_num, result.timed_out ? "true" : "false");
@@ -1118,6 +1756,12 @@ int main(int argc, char *argv[])
     memset(evidence, 0, sizeof(*evidence));
     evidence->selected_directory = UINT_MAX;
     evidence->validation_status = -1;
+    struct stat input_stat;
+    if (stat(resolved_src, &input_stat) == 0 && S_ISREG(input_stat.st_mode) &&
+        input_stat.st_size >= 0) {
+        evidence->input_regular_file = true;
+        evidence->input_file_bytes = static_cast<uint64_t>(input_stat.st_size);
+    }
 
     if (mode == OutputMode::Verbose) {
         printf("[ColorBleed] Sandboxed TIFF and embedded ICC dump\n");
@@ -1139,7 +1783,25 @@ int main(int argc, char *argv[])
 
     const char *dst_path = safe_dst.empty() ? nullptr : safe_dst.c_str();
     SandboxResult result = RunSandboxed([&]() -> int {
-        return DumpTiff(resolved_src, dst_path, mode, evidence);
+        int status = 0;
+        {
+            ScopedMicrosecondTimer timer(&evidence->total_microseconds);
+            status = DumpTiff(resolved_src, dst_path, mode, evidence);
+        }
+        struct rusage usage;
+        if (getrusage(RUSAGE_SELF, &usage) == 0) {
+            evidence->user_cpu_microseconds =
+                static_cast<uint64_t>(usage.ru_utime.tv_sec) * 1000000ULL +
+                static_cast<uint64_t>(usage.ru_utime.tv_usec);
+            evidence->system_cpu_microseconds =
+                static_cast<uint64_t>(usage.ru_stime.tv_sec) * 1000000ULL +
+                static_cast<uint64_t>(usage.ru_stime.tv_usec);
+            if (usage.ru_maxrss > 0) {
+                evidence->max_resident_set_kb =
+                    static_cast<uint64_t>(usage.ru_maxrss);
+            }
+        }
+        return status;
     }, limits);
 
     if (evidence->temporary_path[0]) {

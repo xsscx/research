@@ -63,6 +63,9 @@ def build_tiff(profiles, descriptions=None):
         profile_offset = payload_base + len(payload)
         payload += profile
         payload = bytearray(align(bytes(payload)))
+        profile_value = profile_offset
+        if len(profile) <= 4:
+            profile_value = int.from_bytes(profile.ljust(4, b"\0"), "little")
 
         entries = [
             (256, 4, 1, 1),
@@ -76,7 +79,7 @@ def build_tiff(profiles, descriptions=None):
             (279, 4, 1, 3),
             (284, 3, 1, 1),
             (296, 3, 1, 2),
-            (34675, 7, len(profile), profile_offset),
+            (34675, 7, len(profile), profile_value),
         ]
         description = descriptions[index]
         if description is not None:
@@ -178,6 +181,14 @@ def main():
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     source = args.source_icc.read_bytes()
+    short_header = b"ICC"
+    missing_tag_count = bytearray(source[:128])
+    struct.pack_into(">I", missing_tag_count, 0, 128)
+    below_header = bytearray(source[:132])
+    struct.pack_into(">I", below_header, 0, 64)
+    zero_declared = bytearray(source[:132])
+    zero_declared[0:4] = b"\0\0\0\0"
+    trailing_carrier = source + b"CARRIER"
     malformed = b"not an ICC profile"
     noncompliant = bytearray(source)
     noncompliant[16:20] = b"\0\0\0\0"
@@ -188,10 +199,20 @@ def main():
 
     fixtures = {
         "valid.icc": source,
+        "short-header.icc": short_header,
+        "missing-tag-count.icc": bytes(missing_tag_count),
+        "below-header.icc": bytes(below_header),
+        "zero-declared.icc": bytes(zero_declared),
+        "trailing-carrier.icc": trailing_carrier,
         "malformed.icc": malformed,
         "noncompliant.icc": bytes(noncompliant),
         "nested-depth-512.icc": nested,
         "valid.tif": build_tiff([source]),
+        "short-header.tif": build_tiff([short_header]),
+        "missing-tag-count.tif": build_tiff([bytes(missing_tag_count)]),
+        "below-header.tif": build_tiff([bytes(below_header)]),
+        "zero-declared.tif": build_tiff([bytes(zero_declared)]),
+        "trailing-carrier.tif": build_tiff([trailing_carrier]),
         "malformed.tif": build_tiff([malformed]),
         "noncompliant.tif": build_tiff([bytes(noncompliant)]),
         "nested-depth-512.tif": build_tiff([nested]),

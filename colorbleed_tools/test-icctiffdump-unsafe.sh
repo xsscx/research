@@ -86,13 +86,49 @@ for config in $configs; do
     mkdir -p "$config_dir"
 
     valid_out="$config_dir/valid.icc"
-    run_case "$config" valid 0 "$tool" --evidence-json \
+    run_case "$config" valid 0 "$tool" --evidence-json --qa-flags \
         "$out_root/fixtures/valid.tif" "$valid_out"
     check "$config" valid evidence jq -e '.schema == "colorbleed-tiff-evidence/v1" and
         .outcome == "clean" and .tiff.directoriesRead == 1 and
         .tiff.iccDirectories == 1 and .tiff.selectedDirectory == 0 and
+        .icc.bytes == .icc.carrierBytes and .icc.sha256 == .icc.carrierSha256 and
+        .icc.headerDeclaredProfileBytes == .icc.carrierBytes and
+        .icc.declaredProfileBytes == .icc.carrierBytes and .icc.trailingBytes == 0 and
+        .icc.carrierBytesMultipleOf4 == true and
+        .icc.headerDeclaredProfileBytesMultipleOf4 == true and
+        .icc.declaredProfileBytesMultipleOf4 == true and
+        .icc.declaredProfileSha256 == .icc.carrierSha256 and
+        .icc.lengthStatus == "exact" and .icc.hashesComputed == true and
+        .icc.profileHeader.available == true and
+        .icc.profileHeader.signature == "acsp" and
+        .icc.profileHeader.signatureValid == true and
+        .icc.profileHeader.profileClass == "spac" and
+        .icc.profileHeader.dataColorSpace == "RGB " and
+        .icc.profileHeader.pcs == "Lab " and
+        .icc.profileHeader.tagTableWithinCarrier == true and
+        .icc.profileHeader.tagTableWithinDeclaredProfile == true and
+        .icc.tagDirectory.available == true and
+        .icc.tagDirectory.parsedEntries == .icc.profileHeader.tagCount and
+        .icc.tagDirectory.reportedEntries == .icc.tagDirectory.parsedEntries and
+        .icc.tagDirectory.reportLimitReached == false and
+        .icc.tagDirectory.duplicateSignaturesObserved == 0 and
+        .icc.tagDirectory.headerCountMatchesParsed == true and
+        ([.icc.tagDirectory.entries[] |
+            .offsetAligned and .offsetAtOrAfterTagTable and
+            .endWithinCarrier and .endWithinDeclaredProfile and .loaded and
+            (.typeSignature != null)] | all) and
         .icc.extracted == true and .icc.opened == true and
         .icc.tagsLoaded == true and .icc.validation == "valid" and
+        .qaFlags.declaredLengthMatchesCarrier == true and
+        .qaFlags.declaredLengthUsable == true and
+        .telemetry.inputFileBytes > .icc.carrierBytes and
+        .telemetry.iccCarrierBytesObserved == .icc.carrierBytes and
+        .telemetry.iccFieldsHashed == 1 and
+        .telemetry.iccHashInputBytes == (2 * .icc.carrierBytes) and
+        .telemetry.selectedBytesStaged == .icc.carrierBytes and
+        .telemetry.selectedBytesPublished == .icc.carrierBytes and
+        .telemetry.timingMicroseconds.totalChild > 0 and
+        .telemetry.resourceUsage.maxResidentSetKb > 0 and
         .sandbox.exitCode == 0 and .sandbox.crashed == false' \
         "$config_dir/valid/stdout"
     check "$config" valid byte-equality cmp -s "$source_icc" "$valid_out"
@@ -103,7 +139,16 @@ for config in $configs; do
     run_case "$config" no-profile 0 "$tool" --evidence-json "$no_profile_tiff"
     check "$config" no-profile evidence jq -e \
         '.tiff.iccDirectories == 0 and .icc.extracted == false and
-        .icc.sha256 == null and .sandbox.exitCode == 0' \
+        .icc.sha256 == null and .icc.carrierBytes == 0 and
+        .icc.carrierBytesMultipleOf4 == null and
+        .icc.headerDeclaredProfileBytes == null and
+        .icc.headerDeclaredProfileBytesMultipleOf4 == null and
+        .icc.declaredProfileBytes == null and .icc.trailingBytes == null and
+        .icc.declaredProfileBytesMultipleOf4 == null and
+        .icc.lengthStatus == "not-present" and
+        .icc.profileHeader.available == false and
+        .telemetry.iccCarrierBytesObserved == 0 and
+        .sandbox.exitCode == 0' \
         "$config_dir/no-profile/stdout"
 
     run_case "$config" missing-input 66 "$tool" --evidence-json \
@@ -128,7 +173,111 @@ for config in $configs; do
         "$out_root/fixtures/malformed.icc" "$malformed_out"
     check "$config" malformed evidence jq -e \
         '.icc.extracted == true and .icc.opened == false and
+         .icc.headerDeclaredProfileBytes > .icc.carrierBytes and
+         .icc.declaredProfileBytes == .icc.carrierBytes and
+         .icc.trailingBytes == 0 and
+         .icc.lengthStatus == "declared-length-exceeds-carrier" and
+         .icc.profileHeader.available == false and
+         .icc.tagDirectory.available == false and
          .sandbox.exitCode == 4' "$config_dir/malformed/stdout"
+
+    short_out="$config_dir/short-header.icc"
+    run_case "$config" short-header 4 "$tool" --evidence-json --qa-flags \
+        "$out_root/fixtures/short-header.tif" "$short_out"
+    check "$config" short-header byte-equality cmp -s \
+        "$out_root/fixtures/short-header.icc" "$short_out"
+    check "$config" short-header evidence jq -e \
+        '.icc.carrierBytes == 3 and .icc.headerDeclaredProfileBytes == null and
+         .icc.declaredProfileBytes == 3 and .icc.trailingBytes == 0 and
+         .icc.carrierBytesMultipleOf4 == false and
+         .icc.headerDeclaredProfileBytesMultipleOf4 == null and
+         .icc.declaredProfileBytesMultipleOf4 == false and
+         .icc.lengthStatus == "short-header" and .icc.hashesComputed == true and
+         .icc.profileHeader.available == false and
+         .qaFlags.declaredLengthMatchesCarrier == null and
+         .qaFlags.declaredLengthUsable == false and
+         .qaFlags.profileHeaderSignatureValid == null and
+         .qaFlags.tagTableWithinCarrier == null and
+         .sandbox.exitCode == 4' "$config_dir/short-header/stdout"
+
+    missing_count_out="$config_dir/missing-tag-count.icc"
+    run_case "$config" missing-tag-count 4 "$tool" --evidence-json --qa-flags \
+        "$out_root/fixtures/missing-tag-count.tif" "$missing_count_out"
+    check "$config" missing-tag-count byte-equality cmp -s \
+        "$out_root/fixtures/missing-tag-count.icc" "$missing_count_out"
+    check "$config" missing-tag-count evidence jq -e \
+        '.icc.carrierBytes == 128 and .icc.headerDeclaredProfileBytes == 128 and
+         .icc.declaredProfileBytes == 128 and .icc.trailingBytes == 0 and
+         .icc.carrierBytesMultipleOf4 == true and
+         .icc.headerDeclaredProfileBytesMultipleOf4 == true and
+         .icc.declaredProfileBytesMultipleOf4 == true and
+         .icc.lengthStatus == "declared-length-missing-tag-count" and
+         .icc.profileHeader.available == true and
+         .icc.profileHeader.signatureValid == true and
+         .icc.profileHeader.tagCount == null and
+         .icc.tagDirectory.available == false and
+         .qaFlags.declaredLengthMatchesCarrier == true and
+         .qaFlags.declaredLengthUsable == false and
+         .qaFlags.tagTableWithinCarrier == null and
+         .sandbox.exitCode == 4' "$config_dir/missing-tag-count/stdout"
+
+    below_header_out="$config_dir/below-header.icc"
+    run_case "$config" below-header 4 "$tool" --evidence-json --qa-flags \
+        "$out_root/fixtures/below-header.tif" "$below_header_out"
+    check "$config" below-header byte-equality cmp -s \
+        "$out_root/fixtures/below-header.icc" "$below_header_out"
+    check "$config" below-header evidence jq -e \
+        '.icc.carrierBytes == 132 and .icc.headerDeclaredProfileBytes == 64 and
+         .icc.declaredProfileBytes == 132 and .icc.trailingBytes == 0 and
+         .icc.lengthStatus == "declared-length-below-header" and
+         .icc.profileHeader.available == true and
+         .icc.profileHeader.signatureValid == true and
+         .icc.profileHeader.tagCount == 9 and
+         .icc.profileHeader.tagTableWithinCarrier == false and
+         .icc.profileHeader.tagTableWithinDeclaredProfile == false and
+         .qaFlags.declaredLengthMatchesCarrier == false and
+         .qaFlags.declaredLengthUsable == false and
+         .sandbox.exitCode == 4' "$config_dir/below-header/stdout"
+
+    zero_out="$config_dir/zero-declared.icc"
+    run_case "$config" zero-declared 4 "$tool" --evidence-json --qa-flags \
+        "$out_root/fixtures/zero-declared.tif" "$zero_out"
+    check "$config" zero-declared byte-equality cmp -s \
+        "$out_root/fixtures/zero-declared.icc" "$zero_out"
+    check "$config" zero-declared evidence jq -e \
+        '.icc.headerDeclaredProfileBytes == 0 and
+         .icc.declaredProfileBytes == .icc.carrierBytes and
+         .icc.trailingBytes == 0 and .icc.lengthStatus == "zero-declared-length" and
+         .icc.profileHeader.available == true and
+         .icc.profileHeader.signatureValid == true and
+         .icc.profileHeader.tagTableWithinCarrier == false and
+         .icc.profileHeader.tagTableWithinDeclaredProfile == false and
+         .qaFlags.declaredLengthMatchesCarrier == false and
+         .qaFlags.declaredLengthUsable == false and
+         .sandbox.exitCode == 4' "$config_dir/zero-declared/stdout"
+
+    trailing_out="$config_dir/trailing-carrier.icc"
+    run_case "$config" trailing-carrier 0 "$tool" --evidence-json --qa-flags \
+        "$out_root/fixtures/trailing-carrier.tif" "$trailing_out"
+    check "$config" trailing-carrier byte-equality cmp -s \
+        "$out_root/fixtures/trailing-carrier.icc" "$trailing_out"
+    check "$config" trailing-carrier evidence jq -e \
+        '.icc.carrierBytes == (.icc.headerDeclaredProfileBytes + 7) and
+         .icc.declaredProfileBytes == .icc.headerDeclaredProfileBytes and
+         .icc.trailingBytes == 7 and
+         .icc.carrierBytesMultipleOf4 == false and
+         .icc.headerDeclaredProfileBytesMultipleOf4 == true and
+         .icc.declaredProfileBytesMultipleOf4 == true and
+         .icc.lengthStatus == "trailing-carrier-data" and
+         .icc.declaredProfileSha256 != .icc.carrierSha256 and
+         .icc.trailingSha256 != null and
+         .icc.profileHeader.tagTableWithinDeclaredProfile == true and
+         .icc.tagDirectory.available == true and
+         ([.icc.tagDirectory.entries[] | .endWithinDeclaredProfile] | all) and
+         .qaFlags.declaredLengthMatchesCarrier == false and
+         .qaFlags.declaredLengthUsable == true and
+         .qaFlags.trailingCarrierDataObserved == true and
+         .sandbox.exitCode == 0' "$config_dir/trailing-carrier/stdout"
 
     noncompliant_out="$config_dir/noncompliant.icc"
     run_case "$config" noncompliant 6 "$tool" --evidence-json \
@@ -155,7 +304,12 @@ for config in $configs; do
     check "$config" multiple-icc byte-equality cmp -s "$source_icc" "$multiple_out"
     check "$config" multiple-icc evidence jq -e \
         '.tiff.directoriesRead == 2 and .tiff.iccDirectories == 2 and
-         .tiff.selectedDirectory == 0' "$config_dir/multiple-icc/stdout"
+         .tiff.selectedDirectory == 0 and
+         [.tiff.directories[].icc.lengthStatus] == ["exact", "exact"] and
+         .telemetry.iccCarrierBytesObserved == (2 * .icc.carrierBytes) and
+         .telemetry.iccFieldsHashed == 2 and
+         .telemetry.iccHashInputBytes == (4 * .icc.carrierBytes)' \
+         "$config_dir/multiple-icc/stdout"
 
     subifd_out="$config_dir/subifd.icc"
     run_case "$config" subifd-icc 0 "$tool" --evidence-json --qa-flags \
@@ -173,8 +327,19 @@ for config in $configs; do
          .tiff.directories[1].parentDirectory == 0 and
          .tiff.directories[1].depth == 1 and
          .tiff.directories[1].icc.bytes > 0 and
+         .tiff.directories[1].icc.carrierBytes == .icc.carrierBytes and
+         .tiff.directories[1].icc.lengthStatus == "exact" and
          .qaFlags.imageMetadataOnly == true and .qaFlags.decodedPixels == 0 and
          .qaFlags.decodedBytes == 0 and .qaFlags.byteExactExtraction == true and
+         .qaFlags.selectedFieldStagedComplete == true and
+         .qaFlags.declaredLengthMatchesCarrier == true and
+         .qaFlags.trailingCarrierDataObserved == false and
+         .qaFlags.fieldHashesComputed == true and
+         .qaFlags.profileHeaderSignatureValid == true and
+         .qaFlags.tagDirectoryReportComplete == true and
+         .qaFlags.reportedTagOffsetsAligned == true and
+         .qaFlags.reportedTagsWithinCarrier == true and
+         .qaFlags.reportedTagsWithinDeclaredProfile == true and
          .qaFlags.geometryReported == true and
          .qaFlags.directoryGraphComplete == true and
          .sandbox.exitCode == 0' "$config_dir/subifd-icc/stdout"
@@ -253,7 +418,11 @@ for config in $configs; do
         .tiff.iccDirectories == 2 and .tiff.mainChainComplete == true and
         .tiff.graphComplete == true and
         [.tiff.directories[].icc.tooLarge] == [true, true] and
+        [.tiff.directories[].icc.hashesComputed] == [false, false] and
+        [.tiff.directories[].icc.lengthStatus] == ["exact", "exact"] and
         .icc.tooLarge == true and .icc.extracted == false and
+        .telemetry.iccFieldsHashed == 0 and .telemetry.iccHashInputBytes == 0 and
+        .telemetry.selectedBytesStaged == 0 and
         .sandbox.exitCode == 9' "$config_dir/oversize-limit/stdout"
 
     if rg -n 'runtime error:|ERROR: AddressSanitizer|SUMMARY: UndefinedBehaviorSanitizer|CRASH DETECTED' \
