@@ -61,11 +61,20 @@ breadth-first SubIFDs. When an output path is supplied, the first main-chain
 profile, or the first reachable SubIFD profile when no main-chain profile
 exists, is written to a sibling temporary file and atomically published before
 iccDEV parsing. Validation and parser failures do not suppress the complete
-forensic artifact. Existing output files are refused.
+forensic artifact. Existing output files are refused. `--extract-all` instead
+stages one byte-exact artifact for every visited ICC field and publishes the
+complete set as one new directory before parsing the selected field. A graph,
+staging, resource, or publication failure publishes none of the set.
 
 ```
-Usage: iccTiffDump_unsafe [--verbose|--summary|--evidence-json] [--qa-flags] input.tif [embedded.icc]
+Usage: iccTiffDump_unsafe [--verbose|--summary|--evidence-json] [--qa-flags] [--extract-all output-dir] input.tif [embedded.icc]
 ```
+
+The positional `embedded.icc` mode is unchanged and is mutually exclusive with
+`--extract-all output-dir`. The output directory must not already exist.
+Artifacts use deterministic names containing traversal ordinal, directory kind,
+directory offset, and the complete field SHA-256. Repeated profile bytes remain
+separate files so directory provenance is not lost.
 
 The default `--verbose` mode emits escaped TIFF metadata and a bounded ICC tag
 dump. `--summary` prints one compact result line. `--evidence-json` reserves
@@ -82,6 +91,16 @@ It also records graph completeness, the selected directory, extraction
 completion, ICC open and recursive-tag-load states, validation status, libtiff
 warning/error counts, and the final sandbox result. Cyclic and duplicate
 references are counted and never followed twice.
+
+The additive `extractionSet` object reports whether all-field extraction was
+requested, its output directory, staging and publication state, observed,
+staged, and published artifact and byte counts, the aggregate byte ceiling,
+duplicate-digest count, and every artifact's directory provenance, offset,
+length, digest, deterministic filename, duplicate relationship, and state.
+`duplicateOf` refers to the first earlier artifact with the same complete-field
+SHA-256; duplicate artifacts are not deduplicated on disk. Publication uses a
+Linux no-replace directory rename, so consumers observe either the complete set
+or no new directory. Existing destinations are never merged or replaced.
 
 The TIFF field and the ICC header declaration are reported separately. ICC.1
 and ICC.2 define bytes 0 to 3 as a big-endian profile size that is the exact
@@ -182,6 +201,8 @@ or replace the linked iccDEV validator's final status.
 The top-level `telemetry` object reports the TIFF file size, aggregate ICC field
 bytes, fields and bytes hashed, selected bytes staged and published, phase
 timings in monotonic microseconds, child CPU time, and peak resident set size.
+It also reports extraction-set bytes staged and published. The set counters are
+zero when `--extract-all` was not requested.
 `tiffTraversal` is inclusive of field analysis and selected-field staging;
 `totalChild` is inclusive of traversal, publication, parsing, tag loading, and
 validation. Linux reports `maxResidentSetKb` in KiB. These measurements aid
@@ -209,13 +230,17 @@ Normative and supporting sources are checked in as
 `../docs/iccDEV/specifications/ICC-Technote-ProfileEmbedding.pdf`.
 
 Limits are 8 GiB virtual memory outside ASan, 120 CPU seconds, 120 wall seconds,
-4 GiB output, 256 unique TIFF directories, 16 nested SubIFD levels, and 20
-libtiff warning/error messages of each kind. The TIFF ICC field uses its natural
-32-bit byte-count range by default. Tests or operators may set a lower field
-ceiling with `COLORBLEED_MAX_ICC_BYTES`; invalid values are ignored. If any
-visited ICC field exceeds that ceiling, the bounded graph is still reported but
-no selected artifact is published. The selected ICC is staged to a file while
-the graph is traversed and is parsed through
+4 GiB per output file, 8 GiB for one extraction set, 256 unique TIFF
+directories, 16 nested SubIFD levels, and 20 libtiff warning/error messages of
+each kind. The TIFF ICC field uses its natural 32-bit byte-count range by
+default. Tests or operators may set a lower field ceiling with
+`COLORBLEED_MAX_ICC_BYTES` and a lower all-field aggregate ceiling with
+`COLORBLEED_MAX_EXTRACT_ALL_BYTES`; invalid values and values above the built-in
+ceilings are ignored. If any visited ICC field exceeds its ceiling, the bounded
+graph is still reported but no artifact is published. If the extraction set
+exceeds its aggregate ceiling, exit 7 reports the fully observed graph and
+rolls back the private staging directory. The selected ICC is staged to a file
+while the graph is traversed and is parsed through
 iccDEV's file-backed reader, avoiding a second profile-sized in-memory copy.
 Extraction stages beside the destination; report-only runs use `TMPDIR` or
 `/tmp` when `TMPDIR` is unset.
@@ -226,11 +251,11 @@ Extraction stages beside the destination; report-only runs use `TMPDIR` or
 |---:|---|---|
 | 0 | Clean completion, including inspection of a TIFF with no ICC when no extraction was requested | Extracted ICC is complete when `icc.extracted` is true |
 | 2 | libtiff could not open the resolved input | No output |
-| 3 | Extraction requested but no embedded ICC exists | No output |
+| 3 | Positional or all-field extraction requested but no embedded ICC exists | No output |
 | 4 | Embedded bytes were preserved but iccDEV rejected the ICC header | Complete output when requested |
 | 5 | Embedded bytes were preserved but recursive tag loading failed or hit its bound | Complete output when requested |
 | 6 | Embedded bytes were preserved but validation was noncompliant or critical | Complete output when requested |
-| 7 | Atomic extraction could not be published, including an existing destination | Existing destination remains unchanged |
+| 7 | Atomic file/set extraction could not be staged or published, including an existing destination or set byte ceiling | Existing destination remains unchanged; no partial set is published |
 | 8 | TIFF graph traversal failed or reached a directory/depth bound | No newly published output |
 | 9 | Any visited embedded ICC field exceeds an operator-supplied byte ceiling | No output |
 | 64 | Invalid command or output path | No output |

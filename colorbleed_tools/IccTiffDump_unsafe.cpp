@@ -2,8 +2,8 @@
  *  @file IccTiffDump_unsafe.cpp
  *  @brief Sandboxed unsafe TIFF reader and embedded ICC profile extractor
  *
- *  Inventories the bounded main-IFD/SubIFD graph, stages the first embedded ICC
- *  profile byte-for-byte, and then exercises the vanilla iccDEV parser.
+ *  Inventories the bounded main-IFD/SubIFD graph, stages embedded ICC fields
+ *  byte-for-byte, and then exercises the vanilla iccDEV parser.
  */
 
 #include <algorithm>
@@ -20,6 +20,7 @@
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 #include <vector>
 
@@ -38,8 +39,15 @@ static constexpr int kExitNoInput = 66;
 static constexpr unsigned int kMaxDirectories = 256;
 static constexpr unsigned int kMaxSubIfdDepth = 16;
 static constexpr uint32_t kMaxEmbeddedProfileBytes = UINT32_MAX;
+static constexpr uint64_t kMaxExtractionSetBytes = 8ULL * 1024 * 1024 * 1024;
 static constexpr unsigned int kMaxLibTiffMessages = 20;
 static constexpr unsigned int kMaxReportedTags = 256;
+static constexpr unsigned int kNoArtifact = UINT_MAX;
+static constexpr size_t kExtractionArtifactFilenameBytes = 160;
+
+#ifndef RENAME_NOREPLACE
+#define RENAME_NOREPLACE (1 << 0)
+#endif
 
 enum class OutputMode {
     Verbose,
@@ -155,6 +163,15 @@ struct IccTagLayoutEntryEvidence {
     bool partial_overlap_observed;
 };
 
+struct ExtractionArtifactEvidence {
+    unsigned int directory;
+    unsigned int duplicate_of;
+    uint32_t bytes;
+    bool staged;
+    bool published;
+    char filename[kExtractionArtifactFilenameBytes];
+};
+
 struct TiffEvidence {
     unsigned int directories_read;
     unsigned int main_directories;
@@ -210,11 +227,20 @@ struct TiffEvidence {
     unsigned int tag_layout_range_ends_outside_declared_observed;
     unsigned int tag_layout_padding_spans_unavailable;
     unsigned int tag_layout_nonzero_padding_bytes_observed;
+    unsigned int extraction_artifacts;
+    unsigned int extraction_artifacts_staged;
+    unsigned int extraction_artifacts_published;
+    unsigned int extraction_duplicate_digests;
+    unsigned int selected_extraction_artifact;
     uint32_t tag_layout_entries_declared;
     uint64_t tag_layout_tag_table_end;
     uint64_t tag_layout_last_padded_end;
     uint64_t tag_layout_unexpected_gap_bytes_observed;
     uint64_t tag_layout_padding_bytes_examined;
+    uint64_t extraction_bytes_observed;
+    uint64_t extraction_bytes_staged;
+    uint64_t extraction_bytes_published;
+    uint64_t extraction_byte_limit;
     bool input_regular_file;
     bool tag_directory_available;
     bool tag_report_limit_reached;
@@ -223,6 +249,11 @@ struct TiffEvidence {
     bool tag_layout_all_ranges_within_declared;
     bool tag_layout_first_data_immediately_after_table;
     bool tag_layout_last_padded_end_matches_declared;
+    bool extract_all_requested;
+    bool extraction_set_staging_complete;
+    bool extraction_set_published;
+    bool extraction_set_limit_exceeded;
+    bool temporary_is_directory;
     uint64_t tag_entries_parsed;
     IccLayoutAnalysisStatus tag_layout_status;
     IccLayoutReason tag_layout_reason;
@@ -230,6 +261,7 @@ struct TiffEvidence {
     char temporary_path[PATH_MAX];
     IccTagEvidence tags[kMaxReportedTags];
     IccTagLayoutEntryEvidence tag_layout_entries[kMaxReportedTags];
+    ExtractionArtifactEvidence extraction_set[kMaxDirectories];
     TiffDirectoryEvidence directories[kMaxDirectories];
 };
 
@@ -260,6 +292,26 @@ static uint32_t EmbeddedProfileLimit()
     return static_cast<uint32_t>(parsed);
 }
 
+static uint64_t ExtractionSetLimit()
+{
+    const char *value = getenv("COLORBLEED_MAX_EXTRACT_ALL_BYTES");
+    if (!value || !value[0]) {
+        return kMaxExtractionSetBytes;
+    }
+
+    char *end = nullptr;
+    errno = 0;
+    unsigned long long parsed = strtoull(value, &end, 10);
+    if (errno || !end || *end || parsed == 0 || parsed > kMaxExtractionSetBytes) {
+        fprintf(stderr,
+                "[ColorBleed] WARNING: ignoring invalid "
+                "COLORBLEED_MAX_EXTRACT_ALL_BYTES='%s'\n",
+                icSanitizeConsoleText(value).c_str());
+        return kMaxExtractionSetBytes;
+    }
+    return static_cast<uint64_t>(parsed);
+}
+
 static bool IsHelpFlag(const char *arg)
 {
     return arg && (!strcmp(arg, "-h") || !strcmp(arg, "--help"));
@@ -280,11 +332,12 @@ static void PrintUsage()
     printf("iccTiffDump_unsafe built with IccProfLib Version " ICCPROFLIBVER
            " and %s\n", TIFFGetVersion());
     printf("Usage: iccTiffDump_unsafe [--verbose|--summary|--evidence-json] [--qa-flags] "
-           "input.tif [embedded.icc]\n");
+           "[--extract-all output-dir] input.tif [embedded.icc]\n");
     printf("  --verbose       Full escaped TIFF directory and ICC tag dump (default).\n");
     printf("  --summary       Compact human-readable phase and result output.\n");
     printf("  --evidence-json Emit one JSON evidence object on stdout.\n");
     printf("  --qa-flags      Add image-decoding and traversal QA flags to JSON evidence.\n");
+    printf("  --extract-all   Atomically publish every visited ICC field in a new directory.\n");
     printf("  Optional extraction atomically preserves the original embedded ICC bytes.\n");
 }
 
@@ -828,6 +881,7 @@ static void ClearTemporaryEvidence(TiffEvidence *evidence)
     evidence->temporary_path[0] = '\0';
     evidence->temporary_device = 0;
     evidence->temporary_inode = 0;
+    evidence->temporary_is_directory = false;
 }
 
 static bool StageProfileFile(const char *dst_path, const icUInt8Number *data,
@@ -897,6 +951,280 @@ static bool StageProfileFile(const char *dst_path, const icUInt8Number *data,
         return false;
     }
 
+    return true;
+}
+
+static bool CreateExtractionSetDirectory(const char *dst_path,
+                                         TiffEvidence *evidence)
+{
+    if (!dst_path || !evidence) {
+        return false;
+    }
+    if (evidence->temporary_path[0]) {
+        return evidence->temporary_is_directory;
+    }
+
+    std::string pattern = std::string(dst_path) + ".tmp-XXXXXX";
+    if (pattern.size() >= PATH_MAX) {
+        fprintf(stderr, "[ColorBleed] ERROR: extraction-set path is too long\n");
+        return false;
+    }
+
+    std::vector<char> temporary(pattern.begin(), pattern.end());
+    temporary.push_back('\0');
+    if (!mkdtemp(temporary.data())) {
+        fprintf(stderr,
+                "[ColorBleed] ERROR: cannot create extraction-set temporary: %s\n",
+                strerror(errno));
+        return false;
+    }
+
+    snprintf(evidence->temporary_path, sizeof(evidence->temporary_path), "%s",
+             temporary.data());
+    evidence->temporary_is_directory = true;
+    struct stat temporary_stat;
+    if (lstat(temporary.data(), &temporary_stat) != 0 ||
+        !S_ISDIR(temporary_stat.st_mode)) {
+        fprintf(stderr,
+                "[ColorBleed] ERROR: cannot identify extraction-set temporary: %s\n",
+                strerror(errno));
+        rmdir(temporary.data());
+        ClearTemporaryEvidence(evidence);
+        return false;
+    }
+    evidence->temporary_device = static_cast<uint64_t>(temporary_stat.st_dev);
+    evidence->temporary_inode = static_cast<uint64_t>(temporary_stat.st_ino);
+    return true;
+}
+
+static int OpenVerifiedExtractionSetDirectory(const TiffEvidence& evidence)
+{
+    if (!evidence.temporary_is_directory || !evidence.temporary_path[0] ||
+        !evidence.temporary_device || !evidence.temporary_inode) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    int fd = open(evidence.temporary_path,
+                  O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) {
+        return -1;
+    }
+    struct stat temporary_stat;
+    if (fstat(fd, &temporary_stat) != 0) {
+        int failure_errno = errno;
+        close(fd);
+        errno = failure_errno;
+        return -1;
+    }
+    if (!S_ISDIR(temporary_stat.st_mode) ||
+        static_cast<uint64_t>(temporary_stat.st_dev) != evidence.temporary_device ||
+        static_cast<uint64_t>(temporary_stat.st_ino) != evidence.temporary_inode) {
+        close(fd);
+        errno = ESTALE;
+        return -1;
+    }
+    return fd;
+}
+
+static bool StageExtractionSetArtifact(const char *dst_path,
+                                       const icUInt8Number *data, size_t size,
+                                       const TiffDirectoryEvidence& directory,
+                                       bool staging_already_failed,
+                                       TiffEvidence *evidence)
+{
+    if (!evidence || evidence->extraction_artifacts == kMaxDirectories) {
+        return false;
+    }
+
+    unsigned int artifact_index = evidence->extraction_artifacts++;
+    ExtractionArtifactEvidence& artifact = evidence->extraction_set[artifact_index];
+    memset(&artifact, 0, sizeof(artifact));
+    artifact.directory = directory.ordinal;
+    artifact.duplicate_of = kNoArtifact;
+    artifact.bytes = static_cast<uint32_t>(size);
+    evidence->extraction_bytes_observed += size;
+
+    if (directory.icc_hashes_computed) {
+        for (unsigned int i = 0; i < artifact_index; i++) {
+            const ExtractionArtifactEvidence& prior = evidence->extraction_set[i];
+            const TiffDirectoryEvidence& prior_directory =
+                evidence->directories[prior.directory];
+            if (prior_directory.icc_sha256[0] &&
+                !strcmp(prior_directory.icc_sha256, directory.icc_sha256)) {
+                artifact.duplicate_of = i;
+                evidence->extraction_duplicate_digests++;
+                break;
+            }
+        }
+        snprintf(artifact.filename, sizeof(artifact.filename),
+                 "%03u-%s-%016llx-%s.icc", directory.ordinal,
+                 DirectoryKindName(directory),
+                 static_cast<unsigned long long>(directory.offset),
+                 directory.icc_sha256);
+    }
+
+    if (directory.icc_too_large || staging_already_failed) {
+        return !staging_already_failed;
+    }
+    if (!artifact.filename[0]) {
+        fprintf(stderr,
+                "[ColorBleed] ERROR: extraction-set artifact hash is unavailable\n");
+        return false;
+    }
+    if (evidence->extraction_bytes_staged > evidence->extraction_byte_limit ||
+        size > evidence->extraction_byte_limit -
+                   evidence->extraction_bytes_staged) {
+        evidence->extraction_set_limit_exceeded = true;
+        fprintf(stderr,
+                "[ColorBleed] ERROR: extraction set exceeds %llu-byte limit\n",
+                static_cast<unsigned long long>(evidence->extraction_byte_limit));
+        return false;
+    }
+    if (!CreateExtractionSetDirectory(dst_path, evidence)) {
+        return false;
+    }
+
+    int directory_fd = OpenVerifiedExtractionSetDirectory(*evidence);
+    if (directory_fd < 0) {
+        fprintf(stderr,
+                "[ColorBleed] ERROR: cannot open extraction-set temporary: %s\n",
+                strerror(errno));
+        return false;
+    }
+    int fd = openat(directory_fd, artifact.filename,
+                    O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) {
+        int failure_errno = errno;
+        close(directory_fd);
+        fprintf(stderr,
+                "[ColorBleed] ERROR: cannot create extraction-set artifact: %s\n",
+                strerror(failure_errno));
+        return false;
+    }
+
+    bool failed = false;
+    int failure_errno = 0;
+    size_t offset = 0;
+    while (offset < size) {
+        ssize_t count = write(fd, data + offset, size - offset);
+        if (count < 0 && errno == EINTR) {
+            continue;
+        }
+        if (count <= 0) {
+            failed = true;
+            failure_errno = count < 0 ? errno : EIO;
+            break;
+        }
+        offset += static_cast<size_t>(count);
+    }
+    if (!failed && fsync(fd) != 0) {
+        failed = true;
+        failure_errno = errno;
+    }
+    if (close(fd) != 0 && !failed) {
+        failed = true;
+        failure_errno = errno;
+    }
+    close(directory_fd);
+
+    if (failed) {
+        fprintf(stderr, "[ColorBleed] ERROR: extraction-set write failed: %s\n",
+                strerror(failure_errno));
+        return false;
+    }
+
+    artifact.staged = true;
+    evidence->extraction_artifacts_staged++;
+    evidence->extraction_bytes_staged += size;
+    return true;
+}
+
+static void RemoveStagedExtractionSet(TiffEvidence *evidence)
+{
+    if (!evidence || !evidence->temporary_is_directory ||
+        !evidence->temporary_path[0]) {
+        return;
+    }
+
+    int directory_fd = OpenVerifiedExtractionSetDirectory(*evidence);
+    if (directory_fd < 0) {
+        fprintf(stderr,
+                "[ColorBleed] WARNING: extraction-set temporary identity was not "
+                "verified; cleanup skipped\n");
+        return;
+    }
+    for (unsigned int i = 0; i < evidence->extraction_artifacts; i++) {
+        const ExtractionArtifactEvidence& artifact = evidence->extraction_set[i];
+        if (artifact.filename[0] &&
+            unlinkat(directory_fd, artifact.filename, 0) != 0 && errno != ENOENT) {
+            fprintf(stderr,
+                    "[ColorBleed] WARNING: cannot remove extraction-set artifact: %s\n",
+                    strerror(errno));
+        }
+    }
+    close(directory_fd);
+    if (rmdir(evidence->temporary_path) != 0 && errno != ENOENT) {
+        fprintf(stderr,
+                "[ColorBleed] WARNING: cannot remove extraction-set temporary '%s': %s\n",
+                icSanitizeConsoleText(evidence->temporary_path).c_str(),
+                strerror(errno));
+        return;
+    }
+    ClearTemporaryEvidence(evidence);
+}
+
+static bool PublishExtractionSet(const char *path, TiffEvidence *evidence)
+{
+    if (!path || !evidence || !evidence->extraction_set_staging_complete) {
+        fprintf(stderr,
+                "[ColorBleed] ERROR: no complete extraction set to publish\n");
+        return false;
+    }
+
+    int directory_fd = OpenVerifiedExtractionSetDirectory(*evidence);
+    if (directory_fd < 0) {
+        fprintf(stderr,
+                "[ColorBleed] ERROR: cannot verify extraction set for publication: %s\n",
+                strerror(errno));
+        return false;
+    }
+    bool synced = fsync(directory_fd) == 0;
+    int sync_errno = errno;
+    close(directory_fd);
+    if (!synced) {
+        fprintf(stderr,
+                "[ColorBleed] ERROR: cannot sync extraction set for publication: %s\n",
+                strerror(sync_errno));
+        return false;
+    }
+
+#ifdef SYS_renameat2
+    int rename_status = static_cast<int>(syscall(
+        SYS_renameat2, AT_FDCWD, evidence->temporary_path,
+        AT_FDCWD, path, RENAME_NOREPLACE));
+#else
+    errno = ENOSYS;
+    int rename_status = -1;
+#endif
+    if (rename_status != 0) {
+        int rename_errno = errno;
+        fprintf(stderr, "[ColorBleed] ERROR: cannot publish extraction set '%s': %s\n",
+                icSanitizeConsoleText(path).c_str(), strerror(rename_errno));
+        return false;
+    }
+
+    evidence->extraction_set_published = true;
+    evidence->extraction_artifacts_published =
+        evidence->extraction_artifacts_staged;
+    evidence->extraction_bytes_published = evidence->extraction_bytes_staged;
+    for (unsigned int i = 0; i < evidence->extraction_artifacts; i++) {
+        evidence->extraction_set[i].published =
+            evidence->extraction_set[i].staged;
+    }
+    evidence->extraction_complete = true;
+    evidence->selected_bytes_published = evidence->embedded_bytes;
+    ClearTemporaryEvidence(evidence);
     return true;
 }
 
@@ -1169,6 +1497,7 @@ static int InspectCurrentDirectory(TIFF *tiff, bool is_subifd,
                                    unsigned int parent_directory,
                                    unsigned int depth, unsigned int main_index,
                                    OutputMode mode, const char *dst_path,
+                                   bool extract_all,
                                    bool& staging_failed,
                                    std::vector<PendingSubIfd>& pending,
                                    TiffEvidence *evidence)
@@ -1250,6 +1579,20 @@ static int InspectCurrentDirectory(TIFF *tiff, bool is_subifd,
                 directory.icc_declared_profile_bytes +
                 directory.icc_trailing_bytes;
         }
+        unsigned int extraction_artifact = kNoArtifact;
+        if (extract_all) {
+            extraction_artifact = evidence->extraction_artifacts;
+            bool staged = false;
+            {
+                ScopedMicrosecondTimer timer(&evidence->stage_microseconds);
+                staged = StageExtractionSetArtifact(
+                    dst_path, begin, profile_size, directory,
+                    staging_failed, evidence);
+            }
+            if (!staged && !directory.icc_too_large) {
+                staging_failed = true;
+            }
+        }
         if (selected_field) {
             evidence->selected_directory = ordinal;
             evidence->embedded_bytes = profile_size;
@@ -1259,6 +1602,12 @@ static int InspectCurrentDirectory(TIFF *tiff, bool is_subifd,
             }
             if (directory.icc_too_large) {
                 evidence->profile_too_large = true;
+            } else if (extract_all) {
+                evidence->selected_extraction_artifact = extraction_artifact;
+                if (extraction_artifact < evidence->extraction_artifacts &&
+                    evidence->extraction_set[extraction_artifact].staged) {
+                    evidence->selected_bytes_staged = profile_size;
+                }
             } else {
                 bool staged = false;
                 {
@@ -1310,7 +1659,7 @@ static int InspectCurrentDirectory(TIFF *tiff, bool is_subifd,
 }
 
 static int DumpTiff(const char *src_path, const char *dst_path,
-                    OutputMode mode, TiffEvidence *evidence)
+                    bool extract_all, OutputMode mode, TiffEvidence *evidence)
 {
     ScopedMicrosecondTimer traversal_timer(&evidence->traversal_microseconds);
     g_tiff_evidence = evidence;
@@ -1343,7 +1692,7 @@ static int DumpTiff(const char *src_path, const char *dst_path,
             return 8;
         }
         int inspect_status = InspectCurrentDirectory(
-            tiff, false, UINT_MAX, 0, main_index, mode, dst_path,
+            tiff, false, UINT_MAX, 0, main_index, mode, dst_path, extract_all,
             staging_failed, pending, evidence);
         if (inspect_status) {
             TIFFClose(tiff);
@@ -1395,7 +1744,7 @@ static int DumpTiff(const char *src_path, const char *dst_path,
         }
         int inspect_status = InspectCurrentDirectory(
             tiff, true, item.parent_directory, item.depth, UINT_MAX, mode,
-            dst_path, staging_failed, pending, evidence);
+            dst_path, extract_all, staging_failed, pending, evidence);
         if (inspect_status) {
             TIFFClose(tiff);
             return inspect_status;
@@ -1439,10 +1788,50 @@ static int DumpTiff(const char *src_path, const char *dst_path,
     }
 
     if (evidence->profile_directories > 1) {
-        fprintf(stderr,
-                "[ColorBleed] WARNING: multiple TIFF directories contain ICC profiles; "
-                "diagnostics and extraction use directory %u\n",
-                evidence->selected_directory);
+        if (extract_all) {
+            fprintf(stderr,
+                    "[ColorBleed] WARNING: multiple TIFF directories contain ICC "
+                    "profiles; diagnostics use directory %u and extraction preserves all\n",
+                    evidence->selected_directory);
+        } else {
+            fprintf(stderr,
+                    "[ColorBleed] WARNING: multiple TIFF directories contain ICC "
+                    "profiles; diagnostics and extraction use directory %u\n",
+                    evidence->selected_directory);
+        }
+    }
+
+    if (extract_all) {
+        evidence->extraction_set_staging_complete =
+            evidence->extraction_artifacts == evidence->profile_directories &&
+            evidence->extraction_artifacts_staged == evidence->extraction_artifacts;
+        if (!evidence->extraction_set_staging_complete ||
+            evidence->selected_extraction_artifact >=
+                evidence->extraction_artifacts) {
+            return 7;
+        }
+
+        const ExtractionArtifactEvidence& selected_artifact =
+            evidence->extraction_set[evidence->selected_extraction_artifact];
+        bool published = false;
+        {
+            ScopedMicrosecondTimer timer(&evidence->publish_microseconds);
+            published = PublishExtractionSet(dst_path, evidence);
+        }
+        if (!published) {
+            return 7;
+        }
+        if (mode == OutputMode::Verbose) {
+            printf("[ColorBleed] Extracted %u ICC fields (%llu bytes) to %s\n",
+                   evidence->extraction_artifacts_published,
+                   static_cast<unsigned long long>(
+                       evidence->extraction_bytes_published),
+                   icSanitizeConsoleText(dst_path).c_str());
+        }
+        std::string profile_path = std::string(dst_path) + "/" +
+            selected_artifact.filename;
+        return DumpIccProfile(
+            profile_path.c_str(), evidence->embedded_bytes, mode, evidence);
     }
 
     if (dst_path) {
@@ -1786,6 +2175,79 @@ static void PrintTagDataLayoutJson(const TiffEvidence& evidence)
     printf("]},");
 }
 
+static void PrintExtractionSetJson(const char *dst_path,
+                                   const TiffEvidence& evidence)
+{
+    printf("\"extractionSet\":{");
+    printf("\"requested\":%s,",
+           evidence.extract_all_requested ? "true" : "false");
+    if (evidence.extract_all_requested && dst_path) {
+        printf("\"outputDirectory\":\"%s\",",
+               JsonEscape(dst_path).c_str());
+    } else {
+        printf("\"outputDirectory\":null,");
+    }
+    printf("\"stagingComplete\":%s,\"published\":%s,"
+           "\"aggregateLimitExceeded\":%s,"
+           "\"artifactsObserved\":%u,\"artifactsStaged\":%u,"
+           "\"artifactsPublished\":%u,\"duplicateDigests\":%u,"
+           "\"artifactLimit\":%u,",
+           evidence.extraction_set_staging_complete ? "true" : "false",
+           evidence.extraction_set_published ? "true" : "false",
+           evidence.extraction_set_limit_exceeded ? "true" : "false",
+           evidence.extraction_artifacts,
+           evidence.extraction_artifacts_staged,
+           evidence.extraction_artifacts_published,
+           evidence.extraction_duplicate_digests, kMaxDirectories);
+    if (evidence.extract_all_requested) {
+        printf("\"byteLimit\":%llu,",
+               static_cast<unsigned long long>(
+                   evidence.extraction_byte_limit));
+    } else {
+        printf("\"byteLimit\":null,");
+    }
+    printf("\"bytesObserved\":%llu,\"bytesStaged\":%llu,"
+           "\"bytesPublished\":%llu,\"artifacts\":[",
+           static_cast<unsigned long long>(
+               evidence.extraction_bytes_observed),
+           static_cast<unsigned long long>(
+               evidence.extraction_bytes_staged),
+           static_cast<unsigned long long>(
+               evidence.extraction_bytes_published));
+    for (unsigned int i = 0; i < evidence.extraction_artifacts; i++) {
+        const ExtractionArtifactEvidence& artifact = evidence.extraction_set[i];
+        const TiffDirectoryEvidence& directory =
+            evidence.directories[artifact.directory];
+        printf("%s{\"artifact\":%u,\"directory\":%u,\"kind\":\"%s\","
+               "\"offset\":%llu,\"bytes\":%u,",
+               i ? "," : "", i, artifact.directory,
+               DirectoryKindName(directory),
+               static_cast<unsigned long long>(directory.offset),
+               artifact.bytes);
+        if (directory.icc_sha256[0]) {
+            printf("\"sha256\":\"%s\",", directory.icc_sha256);
+        } else {
+            printf("\"sha256\":null,");
+        }
+        if (artifact.filename[0]) {
+            printf("\"filename\":\"%s\",",
+                   JsonEscape(artifact.filename).c_str());
+        } else {
+            printf("\"filename\":null,");
+        }
+        if (artifact.duplicate_of == kNoArtifact) {
+            printf("\"duplicateOf\":null,");
+        } else {
+            printf("\"duplicateOf\":%u,", artifact.duplicate_of);
+        }
+        printf("\"tooLarge\":%s,\"staged\":%s,\"published\":%s}",
+               directory.icc_too_large ? "true" : "false",
+               artifact.staged ? "true" : "false",
+               artifact.published ? "true" : "false");
+    }
+    printf("]},");
+}
+
 static void PrintEvidenceJson(const char *src_path, const char *dst_path,
                               const SandboxResult& result, const TiffEvidence& evidence,
                               bool qa_flags)
@@ -1879,6 +2341,7 @@ static void PrintEvidenceJson(const char *src_path, const char *dst_path,
         printf("\"tooLarge\":%s}}", directory.icc_too_large ? "true" : "false");
     }
     printf("]},");
+    PrintExtractionSetJson(dst_path, evidence);
     printf("\"icc\":{");
     printf("\"bytes\":%u,", evidence.embedded_bytes);
     if (evidence.sha256[0]) {
@@ -2012,7 +2475,10 @@ static void PrintEvidenceJson(const char *src_path, const char *dst_path,
     }
     printf("\"iccCarrierBytesObserved\":%llu,\"iccFieldsHashed\":%u,"
            "\"iccHashInputBytes\":%llu,\"selectedBytesStaged\":%llu,"
-           "\"selectedBytesPublished\":%llu,\"timingMicroseconds\":{"
+           "\"selectedBytesPublished\":%llu,"
+           "\"extractionSetBytesStaged\":%llu,"
+           "\"extractionSetBytesPublished\":%llu,"
+           "\"timingMicroseconds\":{"
            "\"fieldAnalysis\":%llu,\"staging\":%llu,"
            "\"tiffTraversal\":%llu,\"publication\":%llu,"
            "\"iccOpen\":%llu,\"tagLoad\":%llu,\"validation\":%llu,"
@@ -2024,6 +2490,8 @@ static void PrintEvidenceJson(const char *src_path, const char *dst_path,
            static_cast<unsigned long long>(evidence.icc_hash_input_bytes),
            static_cast<unsigned long long>(evidence.selected_bytes_staged),
            static_cast<unsigned long long>(evidence.selected_bytes_published),
+           static_cast<unsigned long long>(evidence.extraction_bytes_staged),
+           static_cast<unsigned long long>(evidence.extraction_bytes_published),
            static_cast<unsigned long long>(evidence.field_analysis_microseconds),
            static_cast<unsigned long long>(evidence.stage_microseconds),
            static_cast<unsigned long long>(evidence.traversal_microseconds),
@@ -2045,11 +2513,15 @@ static void PrintEvidenceJson(const char *src_path, const char *dst_path,
 }
 
 static void PrintPreflightEvidenceJson(const char *src_path, const char *dst_path,
-                                       int exit_code, bool qa_flags)
+                                       int exit_code, bool qa_flags,
+                                       bool extract_all = false)
 {
     TiffEvidence evidence = {};
     evidence.selected_directory = UINT_MAX;
+    evidence.selected_extraction_artifact = kNoArtifact;
     evidence.validation_status = -1;
+    evidence.extract_all_requested = extract_all;
+    evidence.extraction_byte_limit = extract_all ? ExtractionSetLimit() : 0;
     SandboxResult result = {};
     result.exit_code = exit_code;
     PrintEvidenceJson(src_path ? src_path : "", dst_path, result, evidence, qa_flags);
@@ -2067,6 +2539,8 @@ int main(int argc, char *argv[])
     OutputMode mode = OutputMode::Verbose;
     bool mode_selected = false;
     bool qa_flags = false;
+    bool extract_all = false;
+    const char *extract_all_path = nullptr;
     int arg_index = 1;
     while (arg_index < argc) {
         OutputMode requested_mode = mode;
@@ -2099,6 +2573,16 @@ int main(int argc, char *argv[])
             arg_index++;
             continue;
         }
+        if (!strcmp(argv[arg_index], "--extract-all")) {
+            if (extract_all || arg_index + 1 >= argc) {
+                PrintUsage();
+                return kExitUsage;
+            }
+            extract_all = true;
+            extract_all_path = argv[arg_index + 1];
+            arg_index += 2;
+            continue;
+        }
         break;
     }
     if (qa_flags && mode != OutputMode::EvidenceJson) {
@@ -2108,7 +2592,7 @@ int main(int argc, char *argv[])
     }
 
     int remaining = argc - arg_index;
-    if (remaining < 1 || remaining > 2 ||
+    if (remaining < 1 || remaining > (extract_all ? 1 : 2) ||
         (remaining >= 1 && IsHelpFlag(argv[arg_index]))) {
         PrintUsage();
         return remaining == 1 && IsHelpFlag(argv[arg_index]) ? 0 : kExitUsage;
@@ -2120,19 +2604,29 @@ int main(int argc, char *argv[])
                 icSanitizeConsoleText(argv[arg_index]).c_str(), strerror(errno));
         if (mode == OutputMode::EvidenceJson) {
             PrintPreflightEvidenceJson(argv[arg_index],
-                                       remaining == 2 ? argv[arg_index + 1] : nullptr,
-                                       kExitNoInput, qa_flags);
+                                       extract_all ? extract_all_path
+                                                   : (remaining == 2
+                                                          ? argv[arg_index + 1]
+                                                          : nullptr),
+                                       kExitNoInput, qa_flags, extract_all);
         }
         return kExitNoInput;
     }
 
     std::string safe_dst;
-    if (remaining == 2) {
-        safe_dst = ValidateOutputPath(argv[arg_index + 1]);
+    if (extract_all || remaining == 2) {
+        const char *raw_dst = extract_all ? extract_all_path : argv[arg_index + 1];
+        safe_dst = ValidateOutputPath(raw_dst);
+        if (extract_all && !safe_dst.empty() &&
+            safe_dst.size() + 1 + kExtractionArtifactFilenameBytes >= PATH_MAX) {
+            fprintf(stderr,
+                    "[ColorBleed] ERROR: extraction-set output path is too long\n");
+            safe_dst.clear();
+        }
         if (safe_dst.empty()) {
             if (mode == OutputMode::EvidenceJson) {
-                PrintPreflightEvidenceJson(resolved_src, argv[arg_index + 1],
-                                           kExitUsage, qa_flags);
+                PrintPreflightEvidenceJson(resolved_src, raw_dst,
+                                           kExitUsage, qa_flags, extract_all);
             }
             return kExitUsage;
         }
@@ -2147,13 +2641,16 @@ int main(int argc, char *argv[])
         if (mode == OutputMode::EvidenceJson) {
             PrintPreflightEvidenceJson(resolved_src,
                                        safe_dst.empty() ? nullptr : safe_dst.c_str(), 70,
-                                       qa_flags);
+                                       qa_flags, extract_all);
         }
         return 70;
     }
     memset(evidence, 0, sizeof(*evidence));
     evidence->selected_directory = UINT_MAX;
+    evidence->selected_extraction_artifact = kNoArtifact;
     evidence->validation_status = -1;
+    evidence->extract_all_requested = extract_all;
+    evidence->extraction_byte_limit = extract_all ? ExtractionSetLimit() : 0;
     struct stat input_stat;
     if (stat(resolved_src, &input_stat) == 0 && S_ISREG(input_stat.st_mode) &&
         input_stat.st_size >= 0) {
@@ -2165,8 +2662,15 @@ int main(int argc, char *argv[])
         printf("[ColorBleed] Sandboxed TIFF and embedded ICC dump\n");
         printf("[ColorBleed] Input: %s\n", icSanitizeConsoleText(resolved_src).c_str());
         if (!safe_dst.empty()) {
-            printf("[ColorBleed] ICC output: %s (atomic new file, exact embedded bytes)\n",
-                   icSanitizeConsoleText(safe_dst).c_str());
+            if (extract_all) {
+                printf("[ColorBleed] ICC output set: %s "
+                       "(atomic new directory, exact embedded fields)\n",
+                       icSanitizeConsoleText(safe_dst).c_str());
+            } else {
+                printf("[ColorBleed] ICC output: %s "
+                       "(atomic new file, exact embedded bytes)\n",
+                       icSanitizeConsoleText(safe_dst).c_str());
+            }
         }
     }
     if (mode != OutputMode::EvidenceJson) {
@@ -2184,7 +2688,7 @@ int main(int argc, char *argv[])
         int status = 0;
         {
             ScopedMicrosecondTimer timer(&evidence->total_microseconds);
-            status = DumpTiff(resolved_src, dst_path, mode, evidence);
+            status = DumpTiff(resolved_src, dst_path, extract_all, mode, evidence);
         }
         struct rusage usage;
         if (getrusage(RUSAGE_SELF, &usage) == 0) {
@@ -2203,23 +2707,32 @@ int main(int argc, char *argv[])
     }, limits);
 
     if (evidence->temporary_path[0]) {
-        struct stat temporary_stat;
-        bool exact_temporary = evidence->temporary_device && evidence->temporary_inode &&
-            lstat(evidence->temporary_path, &temporary_stat) == 0 &&
-            static_cast<uint64_t>(temporary_stat.st_dev) == evidence->temporary_device &&
-            static_cast<uint64_t>(temporary_stat.st_ino) == evidence->temporary_inode;
-        if (exact_temporary) {
-            if (unlink(evidence->temporary_path) != 0 && errno != ENOENT) {
-                fprintf(stderr,
-                        "[ColorBleed] WARNING: cannot clean extraction temporary '%s': %s\n",
-                        icSanitizeConsoleText(evidence->temporary_path).c_str(), strerror(errno));
-            }
+        if (evidence->temporary_is_directory) {
+            RemoveStagedExtractionSet(evidence);
         } else {
-            fprintf(stderr,
-                    "[ColorBleed] WARNING: extraction temporary identity was not verified; "
-                    "cleanup skipped\n");
+            struct stat temporary_stat;
+            bool exact_temporary =
+                evidence->temporary_device && evidence->temporary_inode &&
+                lstat(evidence->temporary_path, &temporary_stat) == 0 &&
+                static_cast<uint64_t>(temporary_stat.st_dev) ==
+                    evidence->temporary_device &&
+                static_cast<uint64_t>(temporary_stat.st_ino) ==
+                    evidence->temporary_inode;
+            if (exact_temporary) {
+                if (unlink(evidence->temporary_path) != 0 && errno != ENOENT) {
+                    fprintf(stderr,
+                            "[ColorBleed] WARNING: cannot clean extraction "
+                            "temporary '%s': %s\n",
+                            icSanitizeConsoleText(evidence->temporary_path).c_str(),
+                            strerror(errno));
+                }
+            } else {
+                fprintf(stderr,
+                        "[ColorBleed] WARNING: extraction temporary identity was not "
+                        "verified; cleanup skipped\n");
+            }
+            evidence->temporary_path[0] = '\0';
         }
-        evidence->temporary_path[0] = '\0';
     }
 
     if (mode == OutputMode::Verbose) {

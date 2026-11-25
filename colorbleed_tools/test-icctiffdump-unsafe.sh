@@ -140,6 +140,10 @@ for config in $configs; do
         .icc.tagDataLayout.allPaddingBytesZero == true and
         .icc.tagDataLayout.lastPaddedEndMatchesDeclaredProfile == true and
         .icc.tagDataLayout.lastPaddedEndOffset == .icc.declaredProfileBytes and
+        .extractionSet.requested == false and
+        .extractionSet.outputDirectory == null and
+        .extractionSet.artifactsObserved == 0 and
+        .extractionSet.artifactsPublished == 0 and
         .icc.extracted == true and .icc.opened == true and
         .icc.tagsLoaded == true and .icc.validation == "valid" and
         .qaFlags.declaredLengthMatchesCarrier == true and
@@ -514,6 +518,206 @@ for config in $configs; do
          .telemetry.iccFieldsHashed == 2 and
          .telemetry.iccHashInputBytes == (4 * .icc.carrierBytes)' \
          "$config_dir/multiple-icc/stdout"
+
+    extract_all_duplicates="$config_dir/extract-all-duplicates-output"
+    run_case "$config" extract-all-duplicates 0 "$tool" --evidence-json \
+        --extract-all "$extract_all_duplicates" \
+        "$out_root/fixtures/multiple-icc.tif"
+    extract_all_first=$(jq -r \
+        '.extractionSet.artifacts[0].filename' \
+        "$config_dir/extract-all-duplicates/stdout")
+    extract_all_second=$(jq -r \
+        '.extractionSet.artifacts[1].filename' \
+        "$config_dir/extract-all-duplicates/stdout")
+    check "$config" extract-all-duplicates first-byte-equality cmp -s \
+        "$source_icc" "$extract_all_duplicates/$extract_all_first"
+    check "$config" extract-all-duplicates second-byte-equality cmp -s \
+        "$source_icc" "$extract_all_duplicates/$extract_all_second"
+    check "$config" extract-all-duplicates artifact-count test \
+        "$(find "$extract_all_duplicates" -mindepth 1 -maxdepth 1 \
+            -type f -printf x | wc -c)" -eq 2
+    # shellcheck disable=SC2016  # $source_bytes is a jq argument.
+    check "$config" extract-all-duplicates evidence jq -e \
+        --argjson source_bytes "$source_bytes" \
+        '.extractionSet.requested == true and
+         .extractionSet.stagingComplete == true and
+         .extractionSet.published == true and
+         .extractionSet.aggregateLimitExceeded == false and
+         .extractionSet.artifactsObserved == 2 and
+         .extractionSet.artifactsStaged == 2 and
+         .extractionSet.artifactsPublished == 2 and
+         .extractionSet.duplicateDigests == 1 and
+         .extractionSet.bytesObserved == (2 * $source_bytes) and
+         .extractionSet.bytesStaged == (2 * $source_bytes) and
+         .extractionSet.bytesPublished == (2 * $source_bytes) and
+         .extractionSet.artifacts[0].duplicateOf == null and
+         .extractionSet.artifacts[1].duplicateOf == 0 and
+         .extractionSet.artifacts[0].filename !=
+             .extractionSet.artifacts[1].filename and
+         ([.extractionSet.artifacts[] |
+             .kind == "main-ifd" and .staged and .published and
+             (.filename | endswith(".icc"))] | all) and
+         .icc.extracted == true and .icc.opened == true and
+         .telemetry.extractionSetBytesStaged == (2 * $source_bytes) and
+         .telemetry.extractionSetBytesPublished == (2 * $source_bytes) and
+         .sandbox.exitCode == 0' \
+        "$config_dir/extract-all-duplicates/stdout"
+
+    extract_all_distinct="$config_dir/extract-all-distinct-output"
+    run_case "$config" extract-all-distinct 0 "$tool" --evidence-json \
+        --extract-all "$extract_all_distinct" \
+        "$out_root/fixtures/mixed-limit.tif"
+    extract_distinct_first=$(jq -r \
+        '.extractionSet.artifacts[0].filename' \
+        "$config_dir/extract-all-distinct/stdout")
+    extract_distinct_second=$(jq -r \
+        '.extractionSet.artifacts[1].filename' \
+        "$config_dir/extract-all-distinct/stdout")
+    check "$config" extract-all-distinct first-byte-equality cmp -s \
+        "$source_icc" "$extract_all_distinct/$extract_distinct_first"
+    check "$config" extract-all-distinct second-byte-equality cmp -s \
+        "$out_root/fixtures/trailing-carrier.icc" \
+        "$extract_all_distinct/$extract_distinct_second"
+    check "$config" extract-all-distinct evidence jq -e \
+        '.extractionSet.requested == true and
+         .extractionSet.stagingComplete == true and
+         .extractionSet.published == true and
+         .extractionSet.artifactsPublished == 2 and
+         .extractionSet.duplicateDigests == 0 and
+         .extractionSet.artifacts[0].sha256 !=
+             .extractionSet.artifacts[1].sha256 and
+         ([.extractionSet.artifacts[].duplicateOf] | all(. == null)) and
+         .sandbox.exitCode == 0' \
+        "$config_dir/extract-all-distinct/stdout"
+
+    extract_all_malformed="$config_dir/extract-all-malformed-output"
+    run_case "$config" extract-all-malformed 4 "$tool" --evidence-json \
+        --extract-all "$extract_all_malformed" \
+        "$out_root/fixtures/malformed.tif"
+    extract_malformed_name=$(jq -r \
+        '.extractionSet.artifacts[0].filename' \
+        "$config_dir/extract-all-malformed/stdout")
+    check "$config" extract-all-malformed byte-equality cmp -s \
+        "$out_root/fixtures/malformed.icc" \
+        "$extract_all_malformed/$extract_malformed_name"
+    check "$config" extract-all-malformed evidence jq -e \
+        '.extractionSet.stagingComplete == true and
+         .extractionSet.published == true and
+         .extractionSet.artifactsPublished == 1 and
+         .icc.extracted == true and .icc.opened == false and
+         .sandbox.exitCode == 4' \
+        "$config_dir/extract-all-malformed/stdout"
+
+    extract_all_truncated="$config_dir/extract-all-truncated-output"
+    run_case "$config" extract-all-truncated 8 "$tool" --evidence-json \
+        --extract-all "$extract_all_truncated" \
+        "$out_root/fixtures/truncated-chain.tif"
+    check "$config" extract-all-truncated no-output test \
+        ! -e "$extract_all_truncated"
+    check "$config" extract-all-truncated evidence jq -e \
+        '.tiff.graphComplete == false and
+         .extractionSet.artifactsObserved == 1 and
+         .extractionSet.artifactsStaged == 1 and
+         .extractionSet.stagingComplete == false and
+         .extractionSet.published == false and
+         .extractionSet.artifactsPublished == 0 and
+         .icc.extracted == false and .sandbox.exitCode == 8' \
+        "$config_dir/extract-all-truncated/stdout"
+    if find "$config_dir" -maxdepth 1 \
+        -name 'extract-all-truncated-output.tmp-*' -print -quit | rg -q .; then
+        record "$config" extract-all-truncated:temporary-leak - FAIL
+    fi
+
+    extract_all_existing="$config_dir/extract-all-existing-output"
+    mkdir "$extract_all_existing"
+    printf sentinel >"$extract_all_existing/sentinel"
+    run_case "$config" extract-all-existing 7 "$tool" --evidence-json \
+        --extract-all "$extract_all_existing" \
+        "$out_root/fixtures/valid.tif"
+    check "$config" extract-all-existing unchanged test \
+        "$(cat "$extract_all_existing/sentinel")" = sentinel
+    check "$config" extract-all-existing artifact-count test \
+        "$(find "$extract_all_existing" -mindepth 1 -maxdepth 1 \
+            -type f -printf x | wc -c)" -eq 1
+    check "$config" extract-all-existing evidence jq -e \
+        '.extractionSet.stagingComplete == true and
+         .extractionSet.published == false and
+         .extractionSet.artifactsPublished == 0 and
+         .icc.extracted == false and .icc.opened == false and
+         .sandbox.exitCode == 7' \
+        "$config_dir/extract-all-existing/stdout"
+    if find "$config_dir" -maxdepth 1 \
+        -name 'extract-all-existing-output.tmp-*' -print -quit | rg -q .; then
+        record "$config" extract-all-existing:temporary-leak - FAIL
+    fi
+
+    extract_all_limited="$config_dir/extract-all-limited-output"
+    run_case "$config" extract-all-limited 7 env \
+        COLORBLEED_MAX_EXTRACT_ALL_BYTES="$source_bytes" \
+        "$tool" --evidence-json --extract-all "$extract_all_limited" \
+        "$out_root/fixtures/multiple-icc.tif"
+    check "$config" extract-all-limited no-output test \
+        ! -e "$extract_all_limited"
+    # shellcheck disable=SC2016  # $source_bytes is a jq argument.
+    check "$config" extract-all-limited evidence jq -e \
+        --argjson source_bytes "$source_bytes" \
+        '.extractionSet.aggregateLimitExceeded == true and
+         .extractionSet.byteLimit == $source_bytes and
+         .extractionSet.artifactsObserved == 2 and
+         .extractionSet.artifactsStaged == 1 and
+         .extractionSet.artifactsPublished == 0 and
+         .extractionSet.bytesObserved == (2 * $source_bytes) and
+         .extractionSet.bytesStaged == $source_bytes and
+         .extractionSet.bytesPublished == 0 and
+         .extractionSet.published == false and
+         .sandbox.exitCode == 7' \
+        "$config_dir/extract-all-limited/stdout"
+    if find "$config_dir" -maxdepth 1 \
+        -name 'extract-all-limited-output.tmp-*' -print -quit | rg -q .; then
+        record "$config" extract-all-limited:temporary-leak - FAIL
+    fi
+
+    extract_all_field_limit="$config_dir/extract-all-field-limit-output"
+    run_case "$config" extract-all-field-limit 9 env \
+        COLORBLEED_MAX_ICC_BYTES="$source_bytes" \
+        "$tool" --evidence-json --extract-all "$extract_all_field_limit" \
+        "$out_root/fixtures/mixed-limit.tif"
+    check "$config" extract-all-field-limit no-output test \
+        ! -e "$extract_all_field_limit"
+    # shellcheck disable=SC2016  # $source_bytes is a jq argument.
+    check "$config" extract-all-field-limit evidence jq -e \
+        --argjson source_bytes "$source_bytes" \
+        '.tiff.iccFieldLimitExceeded == true and
+         .extractionSet.artifactsObserved == 2 and
+         .extractionSet.artifactsStaged == 1 and
+         .extractionSet.artifactsPublished == 0 and
+         .extractionSet.bytesObserved > $source_bytes and
+         .extractionSet.bytesStaged == $source_bytes and
+         .extractionSet.bytesPublished == 0 and
+         .extractionSet.artifacts[1].tooLarge == true and
+         .extractionSet.artifacts[1].sha256 == null and
+         .extractionSet.artifacts[1].filename == null and
+         .extractionSet.published == false and
+         .sandbox.exitCode == 9' \
+        "$config_dir/extract-all-field-limit/stdout"
+    if find "$config_dir" -maxdepth 1 \
+        -name 'extract-all-field-limit-output.tmp-*' -print -quit | rg -q .; then
+        record "$config" extract-all-field-limit:temporary-leak - FAIL
+    fi
+
+    extract_all_no_profile="$config_dir/extract-all-no-profile-output"
+    run_case "$config" extract-all-no-profile 3 "$tool" --evidence-json \
+        --extract-all "$extract_all_no_profile" "$no_profile_tiff"
+    check "$config" extract-all-no-profile no-output test \
+        ! -e "$extract_all_no_profile"
+    check "$config" extract-all-no-profile evidence jq -e \
+        '.tiff.iccDirectories == 0 and
+         .extractionSet.requested == true and
+         .extractionSet.artifactsObserved == 0 and
+         .extractionSet.artifactsStaged == 0 and
+         .extractionSet.published == false and
+         .icc.extracted == false and .sandbox.exitCode == 3' \
+        "$config_dir/extract-all-no-profile/stdout"
 
     mixed_limit_out="$config_dir/mixed-limit.icc"
     run_case "$config" mixed-later-oversize 9 env \
