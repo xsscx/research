@@ -26,6 +26,7 @@ for command_name in cmp jq python3 rg sha256sum stat timeout; do
 done
 require "$source_icc"
 require "$no_profile_tiff"
+source_bytes=$(stat -Lc '%s' "$source_icc")
 
 mkdir -p "$out_root/fixtures"
 python3 "$script_dir/generate-tiff-regression-fixtures.py" \
@@ -91,6 +92,7 @@ for config in $configs; do
     check "$config" valid evidence jq -e '.schema == "colorbleed-tiff-evidence/v1" and
         .outcome == "clean" and .tiff.directoriesRead == 1 and
         .tiff.iccDirectories == 1 and .tiff.selectedDirectory == 0 and
+        .tiff.bigTiff == false and .tiff.bigEndian == false and
         .icc.bytes == .icc.carrierBytes and .icc.sha256 == .icc.carrierSha256 and
         .icc.headerDeclaredProfileBytes == .icc.carrierBytes and
         .icc.declaredProfileBytes == .icc.carrierBytes and .icc.trailingBytes == 0 and
@@ -156,6 +158,55 @@ for config in $configs; do
     check "$config" valid digest test \
         "$(jq -r .icc.sha256 "$config_dir/valid/stdout")" = \
         "$(sha256sum "$source_icc" | awk '{print $1}')"
+
+    for format_case in classic-big-endian bigtiff-little-endian \
+        bigtiff-big-endian; do
+        case "$format_case" in
+            classic-big-endian)
+                fixture_name=valid-big-endian.tif
+                expected_big_tiff=false
+                expected_big_endian=true
+                ;;
+            bigtiff-little-endian)
+                fixture_name=valid-bigtiff-little-endian.tif
+                expected_big_tiff=true
+                expected_big_endian=false
+                ;;
+            bigtiff-big-endian)
+                fixture_name=valid-bigtiff-big-endian.tif
+                expected_big_tiff=true
+                expected_big_endian=true
+                ;;
+        esac
+        format_out="$config_dir/$format_case.icc"
+        run_case "$config" "$format_case" 0 "$tool" --evidence-json --qa-flags \
+            "$out_root/fixtures/$fixture_name" "$format_out"
+        check "$config" "$format_case" byte-equality cmp -s \
+            "$source_icc" "$format_out"
+        # shellcheck disable=SC2016  # Variables are jq arguments.
+        check "$config" "$format_case" evidence jq -e \
+            --argjson expected_big_tiff "$expected_big_tiff" \
+            --argjson expected_big_endian "$expected_big_endian" \
+            --argjson source_bytes "$source_bytes" \
+            '.tiff.bigTiff == $expected_big_tiff and
+             .tiff.bigEndian == $expected_big_endian and
+             .tiff.directoriesRead == 1 and .tiff.mainDirectories == 1 and
+             .tiff.subIfdDirectories == 0 and .tiff.graphComplete == true and
+             .tiff.directories[0].width == 1 and
+             .tiff.directories[0].height == 1 and
+             .tiff.directories[0].bitsPerSample == 8 and
+             .tiff.directories[0].samplesPerPixel == 3 and
+             .tiff.directories[0].blockCount == 1 and
+             .icc.carrierBytes == $source_bytes and .icc.extracted == true and
+             .icc.tagDataLayout.analysisStatus == "complete" and
+             .icc.tagDataLayout.proofComplete == true and
+             .icc.tagDataLayout.uniqueTagDataRangesContiguous == true and
+             .icc.tagDataLayout.onlyExactSharedRangesOverlap == true and
+             .icc.tagDataLayout.allPaddingBytesZero == true and
+             .qaFlags.byteExactExtraction == true and
+             .qaFlags.directoryGraphComplete == true and
+             .sandbox.exitCode == 0' "$config_dir/$format_case/stdout"
+    done
 
     shared_out="$config_dir/exact-shared-range.icc"
     run_case "$config" exact-shared-range 0 "$tool" --evidence-json \
@@ -465,7 +516,6 @@ for config in $configs; do
          "$config_dir/multiple-icc/stdout"
 
     mixed_limit_out="$config_dir/mixed-limit.icc"
-    source_bytes=$(stat -Lc '%s' "$source_icc")
     run_case "$config" mixed-later-oversize 9 env \
         COLORBLEED_MAX_ICC_BYTES="$source_bytes" \
         "$tool" --evidence-json "$out_root/fixtures/mixed-limit.tif" \
@@ -531,6 +581,35 @@ for config in $configs; do
          .tiff.cycleReferences == 1 and .tiff.graphComplete == true and
          .qaFlags.cycleReferencesObserved == true and
          .sandbox.exitCode == 0' "$config_dir/cyclic-subifd/stdout"
+
+    depth_out="$config_dir/subifd-depth-limit.icc"
+    run_case "$config" subifd-depth-limit 8 "$tool" --evidence-json --qa-flags \
+        "$out_root/fixtures/subifd-depth-limit.tif" "$depth_out"
+    check "$config" subifd-depth-limit no-output test ! -e "$depth_out"
+    # shellcheck disable=SC2016  # $source_bytes is a jq argument.
+    check "$config" subifd-depth-limit evidence jq -e \
+        --argjson source_bytes "$source_bytes" \
+        '.tiff.directoriesRead == 17 and .tiff.mainDirectories == 1 and
+         .tiff.subIfdDirectories == 16 and .tiff.subIfdReferences == 17 and
+         .tiff.selectedDirectory == 0 and .tiff.mainChainComplete == true and
+         .tiff.subIfdTraversalComplete == false and
+         .tiff.graphComplete == false and
+         .tiff.directoryLimitReached == false and
+         .tiff.depthLimitReached == true and .tiff.subIfdDepthLimit == 16 and
+         .icc.carrierBytes == $source_bytes and .icc.extracted == false and
+         .icc.tagDataLayout.analysisStatus == "complete" and
+         .icc.tagDataLayout.proofComplete == true and
+         .qaFlags.selectedFieldStagedComplete == true and
+         .qaFlags.artifactPublished == false and
+         .qaFlags.directoryGraphComplete == false and
+         .qaFlags.depthLimitReached == true and
+         .telemetry.selectedBytesStaged == $source_bytes and
+         .telemetry.selectedBytesPublished == 0 and
+         .sandbox.exitCode == 8' "$config_dir/subifd-depth-limit/stdout"
+    if find "$config_dir" -maxdepth 1 \
+        -name 'subifd-depth-limit.icc.tmp-*' -print -quit | rg -q .; then
+        record "$config" subifd-depth-limit:temporary-leak - FAIL
+    fi
 
     run_case "$config" directory-cap 8 "$tool" --evidence-json --qa-flags \
         "$out_root/fixtures/directory-cap.tif" "$config_dir/directory-cap.icc"

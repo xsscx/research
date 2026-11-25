@@ -38,7 +38,11 @@ def align(data):
     return data
 
 
-def build_tiff(profiles, descriptions=None):
+def build_tiff(profiles, descriptions=None, byte_order="<"):
+    if byte_order not in ("<", ">"):
+        raise ValueError("byte_order must be '<' or '>'")
+    byte_order_name = "little" if byte_order == "<" else "big"
+    byte_order_marker = b"II" if byte_order == "<" else b"MM"
     descriptions = descriptions or [None] * len(profiles)
     directory_counts = [12 + (1 if desc is not None else 0) for desc in descriptions]
     directory_sizes = [2 + count * 12 + 4 for count in directory_counts]
@@ -53,7 +57,7 @@ def build_tiff(profiles, descriptions=None):
     directories = []
     for index, profile in enumerate(profiles):
         bits_offset = payload_base + len(payload)
-        payload += struct.pack("<HHH", 8, 8, 8)
+        payload += struct.pack(f"{byte_order}HHH", 8, 8, 8)
         payload = bytearray(align(bytes(payload)))
 
         pixel_offset = payload_base + len(payload)
@@ -65,7 +69,9 @@ def build_tiff(profiles, descriptions=None):
         payload = bytearray(align(bytes(payload)))
         profile_value = profile_offset
         if len(profile) <= 4:
-            profile_value = int.from_bytes(profile.ljust(4, b"\0"), "little")
+            profile_value = int.from_bytes(
+                profile.ljust(4, b"\0"), byte_order_name
+            )
 
         entries = [
             (256, 4, 1, 1),
@@ -89,17 +95,75 @@ def build_tiff(profiles, descriptions=None):
             entries.append((270, 2, len(description), description_offset))
         directories.append(sorted(entries))
 
-    output = bytearray(b"II" + struct.pack("<H", 42) + struct.pack("<I", 8))
+    output = bytearray(
+        byte_order_marker
+        + struct.pack(f"{byte_order}H", 42)
+        + struct.pack(f"{byte_order}I", 8)
+    )
     for index, entries in enumerate(directories):
-        output += struct.pack("<H", len(entries))
+        output += struct.pack(f"{byte_order}H", len(entries))
         for tag, value_type, count, value in entries:
-            output += struct.pack("<HHI", tag, value_type, count)
+            output += struct.pack(f"{byte_order}HHI", tag, value_type, count)
             if value_type == 3 and count == 1:
-                output += struct.pack("<H", value) + b"\0\0"
+                output += struct.pack(f"{byte_order}H", value) + b"\0\0"
             else:
-                output += struct.pack("<I", value)
+                output += struct.pack(f"{byte_order}I", value)
         next_offset = directory_offsets[index + 1] if index + 1 < len(directories) else 0
-        output += struct.pack("<I", next_offset)
+        output += struct.pack(f"{byte_order}I", next_offset)
+    output += payload
+    return bytes(output)
+
+
+def build_bigtiff(profile, byte_order="<"):
+    if byte_order not in ("<", ">"):
+        raise ValueError("byte_order must be '<' or '>'")
+    byte_order_marker = b"II" if byte_order == "<" else b"MM"
+    first_ifd_offset = 16
+    entry_count = 12
+    ifd_size = 8 + entry_count * 20 + 8
+    payload_base = first_ifd_offset + ifd_size
+    payload = bytearray()
+
+    pixel_offset = payload_base + len(payload)
+    payload += b"\0\0\0"
+    while (payload_base + len(payload)) % 8:
+        payload += b"\0"
+    profile_offset = payload_base + len(payload)
+    payload += profile
+
+    def inline_short(value):
+        return struct.pack(f"{byte_order}H", value) + b"\0" * 6
+
+    def inline_long(value):
+        return struct.pack(f"{byte_order}I", value) + b"\0" * 4
+
+    entries = [
+        (256, 4, 1, inline_long(1)),
+        (257, 4, 1, inline_long(1)),
+        (258, 3, 3, struct.pack(f"{byte_order}HHH", 8, 8, 8) + b"\0\0"),
+        (259, 3, 1, inline_short(1)),
+        (262, 3, 1, inline_short(2)),
+        (273, 4, 1, inline_long(pixel_offset)),
+        (277, 3, 1, inline_short(3)),
+        (278, 4, 1, inline_long(1)),
+        (279, 4, 1, inline_long(3)),
+        (284, 3, 1, inline_short(1)),
+        (296, 3, 1, inline_short(2)),
+        (34675, 7, len(profile), struct.pack(f"{byte_order}Q", profile_offset)),
+    ]
+
+    output = bytearray(
+        byte_order_marker
+        + struct.pack(f"{byte_order}H", 43)
+        + struct.pack(f"{byte_order}H", 8)
+        + struct.pack(f"{byte_order}H", 0)
+        + struct.pack(f"{byte_order}Q", first_ifd_offset)
+        + struct.pack(f"{byte_order}Q", len(entries))
+    )
+    for tag, value_type, count, value in sorted(entries):
+        output += struct.pack(f"{byte_order}HHQ", tag, value_type, count)
+        output += value
+    output += struct.pack(f"{byte_order}Q", 0)
     output += payload
     return bytes(output)
 
@@ -157,6 +221,69 @@ def build_subifd_tiff(profile, subifd_offset_override=None,
 
     output = bytearray(b"II" + struct.pack("<H", 42) + struct.pack("<I", main_offset))
     for entries in (sorted(main_entries), sorted(child_entries)):
+        output += struct.pack("<H", len(entries))
+        for tag, value_type, count, value in entries:
+            output += struct.pack("<HHI", tag, value_type, count)
+            if value_type == 3 and count == 1:
+                output += struct.pack("<H", value) + b"\0\0"
+            else:
+                output += struct.pack("<I", value)
+        output += struct.pack("<I", 0)
+    output += payload
+    return bytes(output)
+
+
+def build_subifd_depth_limit_tiff(profile, deepest_directory=17):
+    directory_count = deepest_directory + 1
+    entry_counts = []
+    for index in range(directory_count):
+        count = 11
+        if index == 0:
+            count += 1
+        if index < deepest_directory:
+            count += 1
+        entry_counts.append(count)
+
+    directory_offsets = []
+    offset = 8
+    for count in entry_counts:
+        directory_offsets.append(offset)
+        offset += 2 + count * 12 + 4
+    payload_base = offset
+    payload = bytearray()
+    directories = []
+
+    for index in range(directory_count):
+        bits_offset = payload_base + len(payload)
+        payload += struct.pack("<HHH", 8, 8, 8)
+        payload = bytearray(align(bytes(payload)))
+        pixel_offset = payload_base + len(payload)
+        payload += b"\0\0\0"
+        payload = bytearray(align(bytes(payload)))
+        entries = [
+            (256, 4, 1, 1),
+            (257, 4, 1, 1),
+            (258, 3, 3, bits_offset),
+            (259, 3, 1, 1),
+            (262, 3, 1, 2),
+            (273, 4, 1, pixel_offset),
+            (277, 3, 1, 3),
+            (278, 4, 1, 1),
+            (279, 4, 1, 3),
+            (284, 3, 1, 1),
+            (296, 3, 1, 2),
+        ]
+        if index == 0:
+            profile_offset = payload_base + len(payload)
+            payload += profile
+            payload = bytearray(align(bytes(payload)))
+            entries.append((34675, 7, len(profile), profile_offset))
+        if index < deepest_directory:
+            entries.append((330, 13, 1, directory_offsets[index + 1]))
+        directories.append(sorted(entries))
+
+    output = bytearray(b"II" + struct.pack("<H", 42) + struct.pack("<I", 8))
+    for entries in directories:
         output += struct.pack("<H", len(entries))
         for tag, value_type, count, value in entries:
             output += struct.pack("<HHI", tag, value_type, count)
@@ -285,6 +412,9 @@ def main():
         "truncated-tag-table.icc": truncated_tag_table,
         "nested-depth-512.icc": nested,
         "valid.tif": build_tiff([source]),
+        "valid-big-endian.tif": build_tiff([source], byte_order=">"),
+        "valid-bigtiff-little-endian.tif": build_bigtiff(source),
+        "valid-bigtiff-big-endian.tif": build_bigtiff(source, byte_order=">"),
         "short-header.tif": build_tiff([short_header]),
         "missing-tag-count.tif": build_tiff([bytes(missing_tag_count)]),
         "below-header.tif": build_tiff([bytes(below_header)]),
@@ -303,6 +433,7 @@ def main():
         "multiple-icc.tif": build_tiff([source, source]),
         "mixed-limit.tif": build_tiff([source, trailing_carrier]),
         "subifd-icc.tif": build_subifd_tiff(source),
+        "subifd-depth-limit.tif": build_subifd_depth_limit_tiff(source),
         "cyclic-subifd.tif": build_subifd_tiff(
             source, child_subifd_offset=8
         ),

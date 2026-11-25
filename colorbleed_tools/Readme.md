@@ -349,8 +349,11 @@ COLORBLEED_STRICT_SANITIZERS=1 ./iccFromXml_unsafe input.xml /tmp/out.icc
 
 The focused TIFF suite generates temporary positive and negative fixtures and
 checks release, debug, and sanitizer evidence, extraction, escaping, recursion,
-multiple-directory, destination, and size-limit behavior. The repository-level
-cross-check runs release, debug, and sanitizer tools,
+multiple-directory, destination, and size-limit behavior. Its generated format
+matrix covers Classic TIFF and BigTIFF in both byte orders, and its nested
+SubIFD chain proves the configured 16-level depth bound without publishing a
+partial artifact. The repository-level cross-check runs release, debug, and
+sanitizer tools,
 records XML/JSON return deltas, validates returned profiles, verifies TIFF
 extraction, and writes all generated artifacts and metrics under `/tmp`.
 The historical 2026-08-17 measured baseline is recorded in
