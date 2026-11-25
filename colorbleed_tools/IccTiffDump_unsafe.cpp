@@ -2,7 +2,7 @@
  *  @file IccTiffDump_unsafe.cpp
  *  @brief Sandboxed unsafe TIFF reader and embedded ICC profile extractor
  *
- *  Inventories the bounded main-IFD/SubIFD graph, copies the first embedded ICC
+ *  Inventories the bounded main-IFD/SubIFD graph, stages the first embedded ICC
  *  profile byte-for-byte, and then exercises the vanilla iccDEV parser.
  */
 
@@ -34,7 +34,7 @@ static constexpr int kExitUsage = 64;
 static constexpr int kExitNoInput = 66;
 static constexpr unsigned int kMaxDirectories = 256;
 static constexpr unsigned int kMaxSubIfdDepth = 16;
-static constexpr uint32_t kMaxEmbeddedProfileBytes = 512U * 1024U * 1024U;
+static constexpr uint32_t kMaxEmbeddedProfileBytes = UINT32_MAX;
 static constexpr unsigned int kMaxLibTiffMessages = 20;
 
 enum class OutputMode {
@@ -303,11 +303,26 @@ static void PrintEscapedTiffDirectory(TIFF *tiff,
     }
 }
 
-static bool WriteAtomicNewFile(const char *path,
-                               const std::vector<icUInt8Number>& data,
-                               TiffEvidence *evidence)
+static void ClearTemporaryEvidence(TiffEvidence *evidence)
 {
-    std::string pattern = std::string(path) + ".tmp-XXXXXX";
+    if (!evidence) {
+        return;
+    }
+    evidence->temporary_path[0] = '\0';
+    evidence->temporary_device = 0;
+    evidence->temporary_inode = 0;
+}
+
+static bool StageProfileFile(const char *dst_path, const icUInt8Number *data,
+                             size_t size, TiffEvidence *evidence)
+{
+    const char *temporary_root = getenv("TMPDIR");
+    if (!temporary_root || !temporary_root[0]) {
+        temporary_root = "/tmp";
+    }
+    std::string pattern = dst_path ? std::string(dst_path) + ".tmp-XXXXXX"
+                                   : std::string(temporary_root) +
+                                         "/colorbleed-tiff-icc-XXXXXX";
     if (pattern.size() >= PATH_MAX) {
         fprintf(stderr, "[ColorBleed] ERROR: output path is too long\n");
         return false;
@@ -335,8 +350,8 @@ static bool WriteAtomicNewFile(const char *path,
     bool failed = false;
     int failure_errno = 0;
     size_t offset = 0;
-    while (offset < data.size()) {
-        ssize_t count = write(fd, data.data() + offset, data.size() - offset);
+    while (offset < size) {
+        ssize_t count = write(fd, data + offset, size - offset);
         if (count < 0 && errno == EINTR) {
             continue;
         }
@@ -361,39 +376,44 @@ static bool WriteAtomicNewFile(const char *path,
         fprintf(stderr, "[ColorBleed] ERROR: extraction write failed: %s\n",
                 strerror(failure_errno));
         unlink(temporary.data());
-        if (evidence) {
-            evidence->temporary_path[0] = '\0';
-            evidence->temporary_device = 0;
-            evidence->temporary_inode = 0;
-        }
+        ClearTemporaryEvidence(evidence);
         return false;
     }
 
-    if (link(temporary.data(), path) != 0) {
+    return true;
+}
+
+static bool PublishStagedProfile(const char *path, TiffEvidence *evidence)
+{
+    if (!evidence || !evidence->temporary_path[0]) {
+        fprintf(stderr, "[ColorBleed] ERROR: no complete extraction temporary to publish\n");
+        return false;
+    }
+
+    if (link(evidence->temporary_path, path) != 0) {
         int link_errno = errno;
         fprintf(stderr, "[ColorBleed] ERROR: cannot publish '%s': %s\n",
                 icSanitizeConsoleText(path).c_str(), strerror(link_errno));
-        unlink(temporary.data());
-        if (evidence) {
-            evidence->temporary_path[0] = '\0';
-            evidence->temporary_device = 0;
-            evidence->temporary_inode = 0;
-        }
+        unlink(evidence->temporary_path);
+        ClearTemporaryEvidence(evidence);
         return false;
     }
 
-    if (unlink(temporary.data()) != 0) {
-        fprintf(stderr, "[ColorBleed] WARNING: cannot remove extraction temporary '%s': %s\n",
-                icSanitizeConsoleText(temporary.data()).c_str(), strerror(errno));
-    } else if (evidence) {
-        evidence->temporary_path[0] = '\0';
-        evidence->temporary_device = 0;
-        evidence->temporary_inode = 0;
-    }
-    if (evidence) {
-        evidence->extraction_complete = true;
-    }
+    evidence->extraction_complete = true;
     return true;
+}
+
+static void RemoveStagedProfile(TiffEvidence *evidence)
+{
+    if (!evidence || !evidence->temporary_path[0]) {
+        return;
+    }
+    if (unlink(evidence->temporary_path) != 0 && errno != ENOENT) {
+        fprintf(stderr, "[ColorBleed] WARNING: cannot remove analysis temporary '%s': %s\n",
+                icSanitizeConsoleText(evidence->temporary_path).c_str(), strerror(errno));
+        return;
+    }
+    ClearTemporaryEvidence(evidence);
 }
 
 static const char *ValidationName(icValidateStatus status)
@@ -422,21 +442,26 @@ static void PrintSanitizedReport(const std::string& report)
     }
 }
 
-static int DumpIccProfile(const std::vector<icUInt8Number>& profile_data,
+static int DumpIccProfile(const char *profile_path, uint32_t profile_size,
                           OutputMode mode, TiffEvidence *evidence)
 {
     if (mode == OutputMode::Verbose) {
-        printf("\n[ICC] Embedded profile: %zu bytes\n", profile_data.size());
-        if (profile_data.size() >= 40) {
-            std::string magic(reinterpret_cast<const char *>(&profile_data[36]), 4);
+        printf("\n[ICC] Embedded profile: %u bytes\n", profile_size);
+        unsigned char header[40];
+        FILE *stream = fopen(profile_path, "rb");
+        size_t header_bytes = stream ? fread(header, 1, sizeof(header), stream) : 0;
+        if (stream) {
+            fclose(stream);
+        }
+        if (header_bytes == sizeof(header)) {
+            std::string magic(reinterpret_cast<const char *>(&header[36]), 4);
             printf("[ICC] Header magic: %02x%02x%02x%02x ('%s')\n",
-                   profile_data[36], profile_data[37], profile_data[38], profile_data[39],
+                   header[36], header[37], header[38], header[39],
                    icSanitizeConsoleText(magic).c_str());
         }
     }
 
-    CIccProfile *profile = OpenIccProfile(profile_data.data(),
-                                          static_cast<icUInt32Number>(profile_data.size()));
+    CIccProfile *profile = OpenIccProfile(profile_path);
     if (!profile) {
         fprintf(stderr, "[ColorBleed] ERROR: iccDEV rejected the embedded profile header\n");
         return 4;
@@ -555,9 +580,9 @@ static void QueueSubIfds(const TiffDirectoryEvidence& directory,
 static int InspectCurrentDirectory(TIFF *tiff, bool is_subifd,
                                    unsigned int parent_directory,
                                    unsigned int depth, unsigned int main_index,
-                                   OutputMode mode,
+                                   OutputMode mode, const char *dst_path,
+                                   bool& staging_failed,
                                    std::vector<PendingSubIfd>& pending,
-                                   std::vector<icUInt8Number>& first_profile,
                                    TiffEvidence *evidence)
 {
     if (evidence->directories_read == kMaxDirectories) {
@@ -609,7 +634,6 @@ static int InspectCurrentDirectory(TIFF *tiff, bool is_subifd,
 
     uint32_t profile_size = 0;
     void *profile_bytes = nullptr;
-    bool selected_too_large = false;
     if (TIFFGetField(tiff, TIFFTAG_ICCPROFILE, &profile_size, &profile_bytes) == 1 &&
         profile_bytes && profile_size > 0) {
         directory.has_icc = true;
@@ -622,7 +646,7 @@ static int InspectCurrentDirectory(TIFF *tiff, bool is_subifd,
             snprintf(directory.icc_sha256, sizeof(directory.icc_sha256), "%s",
                      digest.c_str());
         }
-        if (first_profile.empty() && evidence->selected_directory == UINT_MAX) {
+        if (evidence->selected_directory == UINT_MAX) {
             evidence->selected_directory = ordinal;
             evidence->embedded_bytes = profile_size;
             if (directory.icc_sha256[0]) {
@@ -631,9 +655,8 @@ static int InspectCurrentDirectory(TIFF *tiff, bool is_subifd,
             }
             if (directory.icc_too_large) {
                 evidence->profile_too_large = true;
-                selected_too_large = true;
-            } else {
-                first_profile.assign(begin, begin + profile_size);
+            } else if (!StageProfileFile(dst_path, begin, profile_size, evidence)) {
+                staging_failed = true;
             }
         }
     }
@@ -659,12 +682,6 @@ static int InspectCurrentDirectory(TIFF *tiff, bool is_subifd,
     }
 
     QueueSubIfds(directory, subifd_offsets, pending, evidence);
-    if (selected_too_large) {
-        fprintf(stderr,
-                "[ColorBleed] ERROR: embedded ICC profile exceeds %u-byte limit\n",
-                EmbeddedProfileLimit());
-        return 9;
-    }
     return 0;
 }
 
@@ -687,7 +704,7 @@ static int DumpTiff(const char *src_path, const char *dst_path,
     evidence->subifd_traversal_complete = true;
     std::vector<PendingSubIfd> pending;
     pending.reserve(kMaxDirectories);
-    std::vector<icUInt8Number> first_profile;
+    bool staging_failed = false;
     unsigned int main_index = 0;
 
     for (;;) {
@@ -699,7 +716,8 @@ static int DumpTiff(const char *src_path, const char *dst_path,
             return 8;
         }
         int inspect_status = InspectCurrentDirectory(
-            tiff, false, UINT_MAX, 0, main_index, mode, pending, first_profile, evidence);
+            tiff, false, UINT_MAX, 0, main_index, mode, dst_path,
+            staging_failed, pending, evidence);
         if (inspect_status) {
             TIFFClose(tiff);
             return inspect_status;
@@ -750,7 +768,7 @@ static int DumpTiff(const char *src_path, const char *dst_path,
         }
         int inspect_status = InspectCurrentDirectory(
             tiff, true, item.parent_directory, item.depth, UINT_MAX, mode,
-            pending, first_profile, evidence);
+            dst_path, staging_failed, pending, evidence);
         if (inspect_status) {
             TIFFClose(tiff);
             return inspect_status;
@@ -773,12 +791,23 @@ static int DumpTiff(const char *src_path, const char *dst_path,
                evidence->subifd_directories, evidence->profile_directories);
     }
 
-    if (first_profile.empty()) {
+    if (evidence->profile_too_large) {
+        fprintf(stderr,
+                "[ColorBleed] ERROR: embedded ICC profile exceeds %u-byte limit\n",
+                EmbeddedProfileLimit());
+        return 9;
+    }
+
+    if (evidence->selected_directory == UINT_MAX) {
         if (dst_path) {
             fprintf(stderr, "[ColorBleed] ERROR: no embedded ICC profile to extract\n");
             return 3;
         }
         return 0;
+    }
+
+    if (staging_failed) {
+        return 7;
     }
 
     if (evidence->profile_directories > 1) {
@@ -789,17 +818,21 @@ static int DumpTiff(const char *src_path, const char *dst_path,
     }
 
     if (dst_path) {
-        if (!WriteAtomicNewFile(dst_path, first_profile, evidence)) {
+        if (!PublishStagedProfile(dst_path, evidence)) {
             return 7;
         }
         if (mode == OutputMode::Verbose) {
-            printf("[ColorBleed] Extracted %zu original ICC bytes to %s sha256=%s\n",
-                   first_profile.size(), icSanitizeConsoleText(dst_path).c_str(),
+            printf("[ColorBleed] Extracted %u original ICC bytes to %s sha256=%s\n",
+                   evidence->embedded_bytes, icSanitizeConsoleText(dst_path).c_str(),
                    evidence->sha256);
         }
     }
 
-    return DumpIccProfile(first_profile, mode, evidence);
+    const char *profile_path = evidence->temporary_path;
+    int profile_status = DumpIccProfile(
+        profile_path, evidence->embedded_bytes, mode, evidence);
+    RemoveStagedProfile(evidence);
+    return profile_status;
 }
 
 static const char *OutcomeName(const SandboxResult& result)
@@ -1099,10 +1132,10 @@ int main(int argc, char *argv[])
     }
 
     SandboxLimits limits;
-    limits.max_mem_mb = 4096;
-    limits.max_cpu_sec = 60;
-    limits.max_fsize_mb = 512;
-    limits.max_wall_sec = 30;
+    limits.max_mem_mb = 8192;
+    limits.max_cpu_sec = 120;
+    limits.max_fsize_mb = 4096;
+    limits.max_wall_sec = 120;
 
     const char *dst_path = safe_dst.empty() ? nullptr : safe_dst.c_str();
     SandboxResult result = RunSandboxed([&]() -> int {

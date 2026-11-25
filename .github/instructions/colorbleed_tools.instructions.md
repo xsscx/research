@@ -102,6 +102,23 @@ extraction. Use upstream `iccPawgReport` for the PAWG assessment and
 The retired `iccanalyzer-lite` integration is historical and must not be used as
 an active dependency.
 
+## Research-to-upstream boundary
+
+Treat `colorbleed_tools/` as the Linux research and prototyping surface for
+safe, accurate IFD inventory, ICC reporting, and byte-preserving extraction.
+Stabilize the code and complete sufficient local quality-assurance testing here
+before proposing a corresponding change to upstream `iccDEV/`. Research results
+do not establish cross-platform support by themselves. Later upstream work must
+be separately authorized, aligned with the ICC specification, implemented for
+the supported platform paths, and covered by the upstream CTest and regression
+contracts. Keep the local upstream reference checkout unmodified during the
+research phase. Design for real multi- and hyperspectral profile carriers:
+multi-megabyte TIFFs are routine and embedded ICC blobs can approach 500 MB.
+Do not substitute a low content-size ceiling for bounded, file-backed handling.
+Use the local `ics/` hybrid packages and the public
+`BeyondRGB/Imaging-Art-beyond-RGB` repository as provenance references for
+high-channel spectral TIFF and profile-carrier requirements.
+
 ## Security Considerations
 
 - These tools process UNTRUSTED input - they are attack surface

@@ -246,10 +246,14 @@ for config in $configs; do
 
     oversize_out="$config_dir/oversize.icc"
     run_case "$config" oversize-limit 9 env COLORBLEED_MAX_ICC_BYTES=1024 \
-        "$tool" --evidence-json "$out_root/fixtures/valid.tif" "$oversize_out"
+        "$tool" --evidence-json "$out_root/fixtures/multiple-icc.tif" "$oversize_out"
     check "$config" oversize-limit no-output test ! -e "$oversize_out"
     check "$config" oversize-limit evidence jq -e \
-        '.icc.tooLarge == true and .icc.extracted == false and
+        '.tiff.directoriesRead == 2 and .tiff.mainDirectories == 2 and
+        .tiff.iccDirectories == 2 and .tiff.mainChainComplete == true and
+        .tiff.graphComplete == true and
+        [.tiff.directories[].icc.tooLarge] == [true, true] and
+        .icc.tooLarge == true and .icc.extracted == false and
         .sandbox.exitCode == 9' "$config_dir/oversize-limit/stdout"
 
     if rg -n 'runtime error:|ERROR: AddressSanitizer|SUMMARY: UndefinedBehaviorSanitizer|CRASH DETECTED' \

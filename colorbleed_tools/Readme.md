@@ -83,11 +83,15 @@ completion, ICC open and recursive-tag-load states, validation status, libtiff
 warning/error counts, and the final sandbox result. Cyclic and duplicate
 references are counted and never followed twice.
 
-Limits are 4 GiB virtual memory outside ASan, 60 CPU seconds, 30 wall seconds,
-512 MiB output, 256 unique TIFF directories, 16 nested SubIFD levels, 20
-libtiff warning/error messages of each kind, and a 512 MiB embedded ICC field.
-Tests may lower the ICC field ceiling with `COLORBLEED_MAX_ICC_BYTES`; invalid or
-higher values are ignored.
+Limits are 8 GiB virtual memory outside ASan, 120 CPU seconds, 120 wall seconds,
+4 GiB output, 256 unique TIFF directories, 16 nested SubIFD levels, and 20
+libtiff warning/error messages of each kind. The TIFF ICC field uses its natural
+32-bit byte-count range by default. Tests or operators may set a lower field
+ceiling with `COLORBLEED_MAX_ICC_BYTES`; invalid values are ignored. The selected
+ICC is staged to a file while the graph is traversed and is parsed through
+iccDEV's file-backed reader, avoiding a second profile-sized in-memory copy.
+Extraction stages beside the destination; report-only runs use `TMPDIR` or
+`/tmp` when `TMPDIR` is unset.
 
 #### TIFF exit and evidence contract
 
@@ -101,7 +105,7 @@ higher values are ignored.
 | 6 | Embedded bytes were preserved but validation was noncompliant or critical | Complete output when requested |
 | 7 | Atomic extraction could not be published, including an existing destination | Existing destination remains unchanged |
 | 8 | TIFF graph traversal failed or reached a directory/depth bound | No newly published output |
-| 9 | Embedded ICC exceeds the explicit byte ceiling | No output |
+| 9 | Embedded ICC exceeds an operator-supplied byte ceiling | No output |
 | 64 | Invalid command or output path | No output |
 | 66 | Input path could not be resolved | No output |
 | 70 | Shared evidence allocation failed | No output |
