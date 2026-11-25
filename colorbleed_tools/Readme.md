@@ -150,6 +150,35 @@ The AFL/CFL mutation registry owns allocation-range selection; ColorBleed
 retains raw signatures so that an external registry snapshot can classify them
 without changing forensic bytes.
 
+Independently of parser success, `tagDataLayout` reads the selected field's raw
+tag table and reports up to 256 entries. `analysisStatus` is `complete` only
+when every declared entry was examined, `bounded` when the 256-entry limit was
+reached, and `unavailable` when the declared profile or tag table cannot safely
+define the analysis span. `reason` distinguishes no selected ICC, an operator
+field ceiling, an unusable declared length, a missing tag count, a tag table
+outside the declared profile, and the report limit. `proofComplete` means the
+complete table and every claimed padding span were readable; it does not mean
+that the layout conforms or that iccDEV validation succeeded.
+
+The layout report sorts unique offset-and-size ranges without changing the raw
+entry order. It records exact shared-range references, duplicate signatures,
+partial-overlap pairs, padded sequence breaks and gaps, range containment,
+padding bytes checked, non-zero pad bytes, and the final padded end. Exact
+offset-and-size sharing is kept distinct from partial overlap. Per-entry facts
+retain raw signatures, offsets, sizes, ends, alignment, containment, duplicate
+and sharing state, and observed partial overlap. Summary properties are JSON
+null when a bounded or unavailable observation cannot prove the absence of an
+anomaly. Observed duplicates, partial overlaps, and out-of-bounds ends remain
+visible even in a bounded report, but unexamined entries cannot be used to make
+a complete negative claim.
+
+These fields are read-only evidence for ICC.1:2022 and ICC.2:2023 clauses 7.1,
+7.3, and 7.4: the first tag data follows the table, unique ranges form a padded
+contiguous sequence, pad bytes are zero, exact range sharing is allowed,
+partial overlaps and duplicate signatures are not, and the final padded range
+ends at the declared profile boundary. They do not duplicate the tag registry
+or replace the linked iccDEV validator's final status.
+
 The top-level `telemetry` object reports the TIFF file size, aggregate ICC field
 bytes, fields and bytes hashed, selected bytes staged and published, phase
 timings in monotonic microseconds, child CPU time, and peak resident set size.

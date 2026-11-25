@@ -117,6 +117,27 @@ for config in $configs; do
             .offsetAligned and .offsetAtOrAfterTagTable and
             .endWithinCarrier and .endWithinDeclaredProfile and .loaded and
             (.typeSignature != null)] | all) and
+        .icc.tagDataLayout.analysisStatus == "complete" and
+        .icc.tagDataLayout.reason == null and
+        .icc.tagDataLayout.proofComplete == true and
+        .icc.tagDataLayout.declaredEntries == .icc.profileHeader.tagCount and
+        .icc.tagDataLayout.examinedEntries == .icc.profileHeader.tagCount and
+        .icc.tagDataLayout.reportLimitReached == false and
+        .icc.tagDataLayout.uniqueRangesObserved == .icc.profileHeader.tagCount and
+        .icc.tagDataLayout.exactSharedReferencesObserved == 0 and
+        .icc.tagDataLayout.duplicateSignatureReferencesObserved == 0 and
+        .icc.tagDataLayout.partialOverlapPairsObserved == 0 and
+        .icc.tagDataLayout.sequenceBreaksObserved == 0 and
+        .icc.tagDataLayout.unexpectedGapBytesObserved == 0 and
+        .icc.tagDataLayout.nonZeroPaddingBytesObserved == 0 and
+        .icc.tagDataLayout.duplicateSignaturesAbsent == true and
+        .icc.tagDataLayout.allTagDataRangesWithinDeclaredProfile == true and
+        .icc.tagDataLayout.firstTagDataImmediatelyAfterTagTable == true and
+        .icc.tagDataLayout.uniqueTagDataRangesContiguous == true and
+        .icc.tagDataLayout.onlyExactSharedRangesOverlap == true and
+        .icc.tagDataLayout.allPaddingBytesZero == true and
+        .icc.tagDataLayout.lastPaddedEndMatchesDeclaredProfile == true and
+        .icc.tagDataLayout.lastPaddedEndOffset == .icc.declaredProfileBytes and
         .icc.extracted == true and .icc.opened == true and
         .icc.tagsLoaded == true and .icc.validation == "valid" and
         .qaFlags.declaredLengthMatchesCarrier == true and
@@ -136,6 +157,126 @@ for config in $configs; do
         "$(jq -r .icc.sha256 "$config_dir/valid/stdout")" = \
         "$(sha256sum "$source_icc" | awk '{print $1}')"
 
+    shared_out="$config_dir/exact-shared-range.icc"
+    run_case "$config" exact-shared-range 0 "$tool" --evidence-json \
+        "$out_root/fixtures/exact-shared-range.tif" "$shared_out"
+    check "$config" exact-shared-range byte-equality cmp -s \
+        "$out_root/fixtures/exact-shared-range.icc" "$shared_out"
+    check "$config" exact-shared-range evidence jq -e \
+        '.icc.tagDataLayout.analysisStatus == "complete" and
+         .icc.tagDataLayout.proofComplete == true and
+         .icc.tagDataLayout.declaredEntries == 10 and
+         .icc.tagDataLayout.examinedEntries == 10 and
+         .icc.tagDataLayout.uniqueRangesObserved == 9 and
+         .icc.tagDataLayout.exactSharedReferencesObserved == 1 and
+         ([.icc.tagDataLayout.entries[] | select(.sharesExactRange)] | length) == 2 and
+         .icc.tagDataLayout.partialOverlapPairsObserved == 0 and
+         .icc.tagDataLayout.uniqueTagDataRangesContiguous == true and
+         .icc.tagDataLayout.onlyExactSharedRangesOverlap == true and
+         .icc.tagDataLayout.allPaddingBytesZero == true and
+         .sandbox.exitCode == 0' "$config_dir/exact-shared-range/stdout"
+
+    gap_out="$config_dir/layout-gap.icc"
+    run_case "$config" layout-gap 0 "$tool" --evidence-json \
+        "$out_root/fixtures/layout-gap.tif" "$gap_out"
+    check "$config" layout-gap byte-equality cmp -s \
+        "$out_root/fixtures/layout-gap.icc" "$gap_out"
+    check "$config" layout-gap evidence jq -e \
+        '.icc.tagDataLayout.analysisStatus == "complete" and
+         .icc.tagDataLayout.proofComplete == true and
+         .icc.tagDataLayout.sequenceBreaksObserved == 1 and
+         .icc.tagDataLayout.unexpectedGapBytesObserved == 4 and
+         .icc.tagDataLayout.firstTagDataImmediatelyAfterTagTable == true and
+         .icc.tagDataLayout.uniqueTagDataRangesContiguous == false and
+         .icc.tagDataLayout.onlyExactSharedRangesOverlap == true and
+         .icc.tagDataLayout.allPaddingBytesZero == true and
+         .icc.tagDataLayout.lastPaddedEndMatchesDeclaredProfile == true and
+         .sandbox.exitCode == 0' "$config_dir/layout-gap/stdout"
+
+    padding_out="$config_dir/nonzero-padding.icc"
+    run_case "$config" nonzero-padding 0 "$tool" --evidence-json \
+        "$out_root/fixtures/nonzero-padding.tif" "$padding_out"
+    check "$config" nonzero-padding byte-equality cmp -s \
+        "$out_root/fixtures/nonzero-padding.icc" "$padding_out"
+    check "$config" nonzero-padding evidence jq -e \
+        '.icc.tagDataLayout.analysisStatus == "complete" and
+         .icc.tagDataLayout.proofComplete == true and
+         .icc.tagDataLayout.paddingBytesExamined == 4 and
+         .icc.tagDataLayout.nonZeroPaddingBytesObserved == 1 and
+         .icc.tagDataLayout.uniqueTagDataRangesContiguous == true and
+         .icc.tagDataLayout.allPaddingBytesZero == false and
+         .sandbox.exitCode == 0' "$config_dir/nonzero-padding/stdout"
+
+    overlap_out="$config_dir/partial-overlap.icc"
+    run_case "$config" partial-overlap 0 "$tool" --evidence-json \
+        "$out_root/fixtures/partial-overlap.tif" "$overlap_out"
+    check "$config" partial-overlap byte-equality cmp -s \
+        "$out_root/fixtures/partial-overlap.icc" "$overlap_out"
+    check "$config" partial-overlap evidence jq -e \
+        '.icc.tagDataLayout.analysisStatus == "complete" and
+         .icc.tagDataLayout.proofComplete == true and
+         .icc.tagDataLayout.exactSharedReferencesObserved == 0 and
+         .icc.tagDataLayout.partialOverlapPairsObserved == 1 and
+         ([.icc.tagDataLayout.entries[] |
+             select(.partialOverlapObserved)] | length) == 2 and
+         .icc.tagDataLayout.uniqueTagDataRangesContiguous == false and
+         .icc.tagDataLayout.onlyExactSharedRangesOverlap == false and
+         .sandbox.exitCode == 0' "$config_dir/partial-overlap/stdout"
+
+    duplicate_out="$config_dir/duplicate-signature.icc"
+    run_case "$config" duplicate-signature 0 "$tool" --evidence-json \
+        "$out_root/fixtures/duplicate-signature.tif" "$duplicate_out"
+    check "$config" duplicate-signature byte-equality cmp -s \
+        "$out_root/fixtures/duplicate-signature.icc" "$duplicate_out"
+    check "$config" duplicate-signature evidence jq -e \
+        '.icc.tagDataLayout.analysisStatus == "complete" and
+         .icc.tagDataLayout.duplicateSignatureReferencesObserved == 1 and
+         ([.icc.tagDataLayout.entries[] |
+             select(.duplicateSignature)] | length) == 2 and
+         .icc.tagDataLayout.duplicateSignaturesAbsent == false and
+         .icc.tagDataLayout.uniqueTagDataRangesContiguous == true and
+         .icc.validation == "warning" and .sandbox.exitCode == 0' \
+        "$config_dir/duplicate-signature/stdout"
+
+    bounded_out="$config_dir/bounded-tag-layout.icc"
+    run_case "$config" bounded-tag-layout 0 "$tool" --evidence-json \
+        "$out_root/fixtures/bounded-tag-layout.tif" "$bounded_out"
+    check "$config" bounded-tag-layout byte-equality cmp -s \
+        "$out_root/fixtures/bounded-tag-layout.icc" "$bounded_out"
+    check "$config" bounded-tag-layout evidence jq -e \
+        '.icc.tagDataLayout.analysisStatus == "bounded" and
+         .icc.tagDataLayout.reason == "report-limit" and
+         .icc.tagDataLayout.proofComplete == false and
+         .icc.tagDataLayout.declaredEntries == 257 and
+         .icc.tagDataLayout.examinedEntries == 256 and
+         .icc.tagDataLayout.entryLimit == 256 and
+         .icc.tagDataLayout.reportLimitReached == true and
+         (.icc.tagDataLayout.entries | length) == 256 and
+         .icc.tagDataLayout.exactSharedReferencesObserved == 247 and
+         .icc.tagDataLayout.duplicateSignaturesAbsent == null and
+         .icc.tagDataLayout.firstTagDataImmediatelyAfterTagTable == null and
+         .icc.tagDataLayout.uniqueTagDataRangesContiguous == null and
+         .icc.tagDataLayout.onlyExactSharedRangesOverlap == null and
+         .icc.tagDataLayout.allPaddingBytesZero == null and
+         .icc.tagDataLayout.lastPaddedEndMatchesDeclaredProfile == null and
+         .sandbox.exitCode == 0' "$config_dir/bounded-tag-layout/stdout"
+
+    truncated_table_out="$config_dir/truncated-tag-table.icc"
+    run_case "$config" truncated-tag-table 4 "$tool" --evidence-json \
+        "$out_root/fixtures/truncated-tag-table.tif" "$truncated_table_out"
+    check "$config" truncated-tag-table byte-equality cmp -s \
+        "$out_root/fixtures/truncated-tag-table.icc" "$truncated_table_out"
+    check "$config" truncated-tag-table evidence jq -e \
+        '.icc.tagDataLayout.analysisStatus == "unavailable" and
+         .icc.tagDataLayout.reason == "tag-table-outside-declared-profile" and
+         .icc.tagDataLayout.proofComplete == false and
+         .icc.tagDataLayout.declaredEntries == 1 and
+         .icc.tagDataLayout.examinedEntries == 0 and
+         (.icc.tagDataLayout.entries | length) == 0 and
+         .icc.tagDataLayout.uniqueTagDataRangesContiguous == null and
+         .icc.tagDataLayout.allPaddingBytesZero == null and
+         .sandbox.exitCode == 4' "$config_dir/truncated-tag-table/stdout"
+
     run_case "$config" no-profile 0 "$tool" --evidence-json "$no_profile_tiff"
     check "$config" no-profile evidence jq -e \
         '.tiff.iccDirectories == 0 and .icc.extracted == false and
@@ -147,6 +288,9 @@ for config in $configs; do
         .icc.declaredProfileBytesMultipleOf4 == null and
         .icc.lengthStatus == "not-present" and
         .icc.profileHeader.available == false and
+        .icc.tagDataLayout.analysisStatus == "unavailable" and
+        .icc.tagDataLayout.reason == "no-selected-icc" and
+        .icc.tagDataLayout.proofComplete == false and
         .telemetry.iccCarrierBytesObserved == 0 and
         .sandbox.exitCode == 0' \
         "$config_dir/no-profile/stdout"
@@ -275,6 +419,10 @@ for config in $configs; do
          .icc.profileHeader.tagTableWithinDeclaredProfile == true and
          .icc.tagDirectory.available == true and
          ([.icc.tagDirectory.entries[] | .endWithinDeclaredProfile] | all) and
+         .icc.tagDataLayout.analysisStatus == "complete" and
+         .icc.tagDataLayout.proofComplete == true and
+         .icc.tagDataLayout.lastPaddedEndOffset == .icc.declaredProfileBytes and
+         .icc.tagDataLayout.lastPaddedEndMatchesDeclaredProfile == true and
          .qaFlags.declaredLengthMatchesCarrier == false and
          .qaFlags.declaredLengthUsable == true and
          .qaFlags.trailingCarrierDataObserved == true and
@@ -296,7 +444,10 @@ for config in $configs; do
         "$out_root/fixtures/nested-depth-512.icc" "$nested_out"
     check "$config" nested-depth-512 evidence jq -e \
         '.icc.extracted == true and .icc.opened == true and
-        .icc.tagsLoaded == false and .sandbox.exitCode == 5' \
+        .icc.tagsLoaded == false and
+        .icc.tagDataLayout.analysisStatus == "complete" and
+        .icc.tagDataLayout.proofComplete == true and
+        .sandbox.exitCode == 5' \
         "$config_dir/nested-depth-512/stdout"
 
     multiple_out="$config_dir/multiple.icc"
@@ -448,6 +599,9 @@ for config in $configs; do
         [.tiff.directories[].icc.hashesComputed] == [false, false] and
         [.tiff.directories[].icc.lengthStatus] == ["exact", "exact"] and
         .icc.tooLarge == true and .icc.extracted == false and
+        .icc.tagDataLayout.analysisStatus == "unavailable" and
+        .icc.tagDataLayout.reason == "field-limit-exceeded" and
+        .icc.tagDataLayout.proofComplete == false and
         .telemetry.iccFieldsHashed == 0 and .telemetry.iccHashInputBytes == 0 and
         .telemetry.selectedBytesStaged == 0 and
         .sandbox.exitCode == 9' "$config_dir/oversize-limit/stdout"

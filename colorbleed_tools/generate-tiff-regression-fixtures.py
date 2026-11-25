@@ -169,6 +169,66 @@ def build_subifd_tiff(profile, subifd_offset_override=None,
     return bytes(output)
 
 
+def icc_tag_entries(profile):
+    count = struct.unpack_from(">I", profile, 128)[0]
+    return [
+        struct.unpack_from(">4sII", profile, 132 + index * 12)
+        for index in range(count)
+    ]
+
+
+def expand_icc_tag_table(profile, extra_entries):
+    entries = icc_tag_entries(profile)
+    old_table_end = 132 + len(entries) * 12
+    shift = len(extra_entries) * 12
+    output = bytearray(profile[:128])
+    struct.pack_into(">I", output, 0, len(profile) + shift)
+    output += struct.pack(">I", len(entries) + len(extra_entries))
+    for signature, offset, size in entries:
+        output += struct.pack(">4sII", signature, offset + shift, size)
+    for signature, source_index in extra_entries:
+        _, offset, size = entries[source_index]
+        output += struct.pack(">4sII", signature, offset + shift, size)
+    output += profile[old_table_end:]
+    return bytes(output)
+
+
+def icc_with_layout_gap(profile):
+    entries = icc_tag_entries(profile)
+    insertion_offset = entries[2][1]
+    output = bytearray(profile[:insertion_offset] + b"\0\0\0\0" +
+                       profile[insertion_offset:])
+    struct.pack_into(">I", output, 0, len(output))
+    for index, (_, offset, _) in enumerate(entries):
+        if offset >= insertion_offset:
+            struct.pack_into(">I", output, 132 + index * 12 + 4, offset + 4)
+    return bytes(output)
+
+
+def icc_with_nonzero_padding(profile):
+    output = bytearray(profile)
+    for _, offset, size in icc_tag_entries(profile):
+        padding = (-size) % 4
+        if padding:
+            output[offset + size] = 1
+            return bytes(output)
+    raise ValueError("source ICC has no tag-data padding")
+
+
+def icc_with_partial_overlap(profile):
+    output = bytearray(profile)
+    entries = icc_tag_entries(profile)
+    struct.pack_into(">I", output, 132 + 2 * 12 + 4, entries[1][1])
+    return bytes(output)
+
+
+def icc_with_duplicate_signature(profile):
+    output = bytearray(profile)
+    entries = icc_tag_entries(profile)
+    struct.pack_into(">4s", output, 132 + 2 * 12, entries[1][0])
+    return bytes(output)
+
+
 def write(path, data):
     path.write_bytes(data)
 
@@ -192,6 +252,16 @@ def main():
     malformed = b"not an ICC profile"
     noncompliant = bytearray(source)
     noncompliant[16:20] = b"\0\0\0\0"
+    exact_shared_range = expand_icc_tag_table(source, [(b"A2B2", 1)])
+    layout_gap = icc_with_layout_gap(source)
+    nonzero_padding = icc_with_nonzero_padding(source)
+    partial_overlap = icc_with_partial_overlap(source)
+    duplicate_signature = icc_with_duplicate_signature(source)
+    bounded_layout = expand_icc_tag_table(
+        source,
+        [(struct.pack(">I", 0x78000000 + index), 1) for index in range(248)],
+    )
+    truncated_tag_table = icc_header(132) + struct.pack(">I", 1)
     nested = nested_icc(512)
     truncated_chain = bytearray(build_tiff([source]))
     entry_count = struct.unpack_from("<H", truncated_chain, 8)[0]
@@ -206,6 +276,13 @@ def main():
         "trailing-carrier.icc": trailing_carrier,
         "malformed.icc": malformed,
         "noncompliant.icc": bytes(noncompliant),
+        "exact-shared-range.icc": exact_shared_range,
+        "layout-gap.icc": layout_gap,
+        "nonzero-padding.icc": nonzero_padding,
+        "partial-overlap.icc": partial_overlap,
+        "duplicate-signature.icc": duplicate_signature,
+        "bounded-tag-layout.icc": bounded_layout,
+        "truncated-tag-table.icc": truncated_tag_table,
         "nested-depth-512.icc": nested,
         "valid.tif": build_tiff([source]),
         "short-header.tif": build_tiff([short_header]),
@@ -215,6 +292,13 @@ def main():
         "trailing-carrier.tif": build_tiff([trailing_carrier]),
         "malformed.tif": build_tiff([malformed]),
         "noncompliant.tif": build_tiff([bytes(noncompliant)]),
+        "exact-shared-range.tif": build_tiff([exact_shared_range]),
+        "layout-gap.tif": build_tiff([layout_gap]),
+        "nonzero-padding.tif": build_tiff([nonzero_padding]),
+        "partial-overlap.tif": build_tiff([partial_overlap]),
+        "duplicate-signature.tif": build_tiff([duplicate_signature]),
+        "bounded-tag-layout.tif": build_tiff([bounded_layout]),
+        "truncated-tag-table.tif": build_tiff([truncated_tag_table]),
         "nested-depth-512.tif": build_tiff([nested]),
         "multiple-icc.tif": build_tiff([source, source]),
         "mixed-limit.tif": build_tiff([source, trailing_carrier]),

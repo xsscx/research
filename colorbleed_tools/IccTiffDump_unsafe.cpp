@@ -58,6 +58,22 @@ enum class IccLengthStatus : uint8_t {
     DeclaredLengthExceedsCarrier,
 };
 
+enum class IccLayoutAnalysisStatus : uint8_t {
+    Unavailable,
+    Complete,
+    Bounded,
+};
+
+enum class IccLayoutReason : uint8_t {
+    NoSelectedIcc,
+    None,
+    FieldLimitExceeded,
+    DeclaredLengthUnusable,
+    TagCountUnavailable,
+    TagTableOutsideDeclaredProfile,
+    ReportLimit,
+};
+
 struct TiffDirectoryEvidence {
     unsigned int ordinal;
     unsigned int parent_directory;
@@ -125,6 +141,20 @@ struct IccTagEvidence {
     bool end_within_declared_profile;
 };
 
+struct IccTagLayoutEntryEvidence {
+    uint32_t signature;
+    uint32_t offset;
+    uint32_t size;
+    uint64_t end_offset;
+    uint64_t padded_end_offset;
+    bool offset_aligned;
+    bool offset_at_or_after_tag_table;
+    bool end_within_declared_profile;
+    bool duplicate_signature;
+    bool shares_exact_range;
+    bool partial_overlap_observed;
+};
+
 struct TiffEvidence {
     unsigned int directories_read;
     unsigned int main_directories;
@@ -171,13 +201,35 @@ struct TiffEvidence {
     unsigned int icc_fields_hashed;
     unsigned int tags_reported;
     unsigned int duplicate_tag_signatures_observed;
+    unsigned int tag_layout_entries_examined;
+    unsigned int tag_layout_unique_ranges_observed;
+    unsigned int tag_layout_exact_shared_references_observed;
+    unsigned int tag_layout_duplicate_signatures_observed;
+    unsigned int tag_layout_partial_overlap_pairs_observed;
+    unsigned int tag_layout_sequence_breaks_observed;
+    unsigned int tag_layout_range_ends_outside_declared_observed;
+    unsigned int tag_layout_padding_spans_unavailable;
+    unsigned int tag_layout_nonzero_padding_bytes_observed;
+    uint32_t tag_layout_entries_declared;
+    uint64_t tag_layout_tag_table_end;
+    uint64_t tag_layout_last_padded_end;
+    uint64_t tag_layout_unexpected_gap_bytes_observed;
+    uint64_t tag_layout_padding_bytes_examined;
     bool input_regular_file;
     bool tag_directory_available;
     bool tag_report_limit_reached;
+    bool tag_layout_proof_complete;
+    bool tag_layout_padding_proof_complete;
+    bool tag_layout_all_ranges_within_declared;
+    bool tag_layout_first_data_immediately_after_table;
+    bool tag_layout_last_padded_end_matches_declared;
     uint64_t tag_entries_parsed;
+    IccLayoutAnalysisStatus tag_layout_status;
+    IccLayoutReason tag_layout_reason;
     char sha256[SHA256_DIGEST_LENGTH * 2 + 1];
     char temporary_path[PATH_MAX];
     IccTagEvidence tags[kMaxReportedTags];
+    IccTagLayoutEntryEvidence tag_layout_entries[kMaxReportedTags];
     TiffDirectoryEvidence directories[kMaxDirectories];
 };
 
@@ -260,6 +312,32 @@ static const char *IccLengthStatusName(IccLengthStatus status)
             return "declared-length-missing-tag-count";
         case IccLengthStatus::DeclaredLengthExceedsCarrier:
             return "declared-length-exceeds-carrier";
+    }
+    return "unknown";
+}
+
+static const char *IccLayoutAnalysisStatusName(IccLayoutAnalysisStatus status)
+{
+    switch (status) {
+        case IccLayoutAnalysisStatus::Unavailable: return "unavailable";
+        case IccLayoutAnalysisStatus::Complete: return "complete";
+        case IccLayoutAnalysisStatus::Bounded: return "bounded";
+    }
+    return "unknown";
+}
+
+static const char *IccLayoutReasonName(IccLayoutReason reason)
+{
+    switch (reason) {
+        case IccLayoutReason::NoSelectedIcc: return "no-selected-icc";
+        case IccLayoutReason::None: return nullptr;
+        case IccLayoutReason::FieldLimitExceeded: return "field-limit-exceeded";
+        case IccLayoutReason::DeclaredLengthUnusable:
+            return "declared-length-unusable";
+        case IccLayoutReason::TagCountUnavailable: return "tag-count-unavailable";
+        case IccLayoutReason::TagTableOutsideDeclaredProfile:
+            return "tag-table-outside-declared-profile";
+        case IccLayoutReason::ReportLimit: return "report-limit";
     }
     return "unknown";
 }
@@ -461,6 +539,205 @@ static void AnalyzeIccField(const icUInt8Number *data, uint32_t size,
              trailing_digest.c_str());
     directory.icc_hashes_computed = !carrier_digest.empty() &&
         !declared_digest.empty() && !trailing_digest.empty();
+}
+
+static void AnalyzeIccTagDataLayout(const icUInt8Number *data,
+                                    const TiffDirectoryEvidence& directory,
+                                    TiffEvidence *evidence)
+{
+    // ICC.1:2022 and ICC.2:2023 clauses 7.1, 7.3, and 7.4 require the
+    // unique tag-data ranges to start immediately after the tag table, form a
+    // padded contiguous sequence, use zero pad bytes, and end at the declared
+    // profile boundary. Exact offset-and-size sharing is permitted; partial
+    // overlap and duplicate tag signatures are not. This reporter records the
+    // raw facts only. CIccProfile validation remains the conformance authority.
+    evidence->tag_layout_entries_declared = directory.icc_tag_count;
+    evidence->tag_layout_tag_table_end = directory.icc_tag_table_bytes_required;
+
+    if (directory.icc_too_large) {
+        evidence->tag_layout_reason = IccLayoutReason::FieldLimitExceeded;
+        return;
+    }
+
+    bool declared_length_usable =
+        directory.icc_length_status == IccLengthStatus::Exact ||
+        directory.icc_length_status == IccLengthStatus::TrailingCarrierData;
+    if (!declared_length_usable) {
+        evidence->tag_layout_reason = IccLayoutReason::DeclaredLengthUnusable;
+        return;
+    }
+    if (!directory.icc_tag_count_available) {
+        evidence->tag_layout_reason = IccLayoutReason::TagCountUnavailable;
+        return;
+    }
+    if (!directory.icc_tag_table_within_declared_profile) {
+        evidence->tag_layout_reason =
+            IccLayoutReason::TagTableOutsideDeclaredProfile;
+        return;
+    }
+
+    unsigned int examined = std::min<uint64_t>(
+        directory.icc_tag_count, kMaxReportedTags);
+    evidence->tag_layout_entries_examined = examined;
+    if (directory.icc_tag_count > kMaxReportedTags) {
+        evidence->tag_layout_status = IccLayoutAnalysisStatus::Bounded;
+        evidence->tag_layout_reason = IccLayoutReason::ReportLimit;
+    } else {
+        evidence->tag_layout_status = IccLayoutAnalysisStatus::Complete;
+        evidence->tag_layout_reason = IccLayoutReason::None;
+    }
+
+    for (unsigned int i = 0; i < examined; i++) {
+        const icUInt8Number *raw = data + 132 + static_cast<size_t>(i) * 12;
+        IccTagLayoutEntryEvidence& entry = evidence->tag_layout_entries[i];
+        entry.signature = ReadBigEndian32(raw);
+        entry.offset = ReadBigEndian32(raw + 4);
+        entry.size = ReadBigEndian32(raw + 8);
+        entry.end_offset = static_cast<uint64_t>(entry.offset) + entry.size;
+        entry.padded_end_offset = (entry.end_offset + 3ULL) & ~3ULL;
+        entry.offset_aligned = (entry.offset & 3U) == 0;
+        entry.offset_at_or_after_tag_table =
+            entry.offset >= directory.icc_tag_table_bytes_required;
+        entry.end_within_declared_profile =
+            entry.end_offset <= directory.icc_declared_profile_bytes;
+
+        for (unsigned int j = 0; j < i; j++) {
+            IccTagLayoutEntryEvidence& prior = evidence->tag_layout_entries[j];
+            if (prior.signature == entry.signature) {
+                entry.duplicate_signature = true;
+                prior.duplicate_signature = true;
+            }
+            if (prior.offset == entry.offset && prior.size == entry.size) {
+                entry.shares_exact_range = true;
+                prior.shares_exact_range = true;
+            }
+        }
+    }
+
+    for (unsigned int i = 0; i < examined; i++) {
+        const IccTagLayoutEntryEvidence& entry = evidence->tag_layout_entries[i];
+        if (entry.duplicate_signature) {
+            bool first_duplicate_reference = true;
+            for (unsigned int j = 0; j < i; j++) {
+                if (evidence->tag_layout_entries[j].signature == entry.signature) {
+                    first_duplicate_reference = false;
+                    break;
+                }
+            }
+            if (!first_duplicate_reference) {
+                evidence->tag_layout_duplicate_signatures_observed++;
+            }
+        }
+        if (entry.shares_exact_range) {
+            bool first_shared_reference = true;
+            for (unsigned int j = 0; j < i; j++) {
+                const IccTagLayoutEntryEvidence& prior =
+                    evidence->tag_layout_entries[j];
+                if (prior.offset == entry.offset && prior.size == entry.size) {
+                    first_shared_reference = false;
+                    break;
+                }
+            }
+            if (!first_shared_reference) {
+                evidence->tag_layout_exact_shared_references_observed++;
+            }
+        }
+    }
+
+    struct LayoutRange {
+        uint32_t offset;
+        uint32_t size;
+        uint64_t end_offset;
+        uint64_t padded_end_offset;
+    };
+    std::vector<LayoutRange> ranges;
+    ranges.reserve(examined);
+    for (unsigned int i = 0; i < examined; i++) {
+        const IccTagLayoutEntryEvidence& entry = evidence->tag_layout_entries[i];
+        bool already_present = false;
+        for (const LayoutRange& range : ranges) {
+            if (range.offset == entry.offset && range.size == entry.size) {
+                already_present = true;
+                break;
+            }
+        }
+        if (!already_present) {
+            ranges.push_back({entry.offset, entry.size, entry.end_offset,
+                              entry.padded_end_offset});
+        }
+    }
+    evidence->tag_layout_unique_ranges_observed = ranges.size();
+
+    for (size_t i = 0; i < ranges.size(); i++) {
+        for (size_t j = i + 1; j < ranges.size(); j++) {
+            const LayoutRange& left = ranges[i];
+            const LayoutRange& right = ranges[j];
+            bool overlap = left.offset < right.end_offset &&
+                right.offset < left.end_offset;
+            if (!overlap) {
+                continue;
+            }
+            evidence->tag_layout_partial_overlap_pairs_observed++;
+            for (unsigned int k = 0; k < examined; k++) {
+                IccTagLayoutEntryEvidence& entry =
+                    evidence->tag_layout_entries[k];
+                if ((entry.offset == left.offset && entry.size == left.size) ||
+                    (entry.offset == right.offset && entry.size == right.size)) {
+                    entry.partial_overlap_observed = true;
+                }
+            }
+        }
+    }
+
+    std::sort(ranges.begin(), ranges.end(),
+              [](const LayoutRange& left, const LayoutRange& right) {
+                  if (left.offset != right.offset) {
+                      return left.offset < right.offset;
+                  }
+                  return left.size < right.size;
+              });
+
+    evidence->tag_layout_all_ranges_within_declared = true;
+    evidence->tag_layout_padding_proof_complete = true;
+    uint64_t frontier = directory.icc_tag_table_bytes_required;
+    if (!ranges.empty()) {
+        evidence->tag_layout_first_data_immediately_after_table =
+            ranges.front().offset == directory.icc_tag_table_bytes_required;
+    }
+    for (const LayoutRange& range : ranges) {
+        if (range.offset != frontier) {
+            evidence->tag_layout_sequence_breaks_observed++;
+            if (range.offset > frontier) {
+                evidence->tag_layout_unexpected_gap_bytes_observed +=
+                    static_cast<uint64_t>(range.offset) - frontier;
+            }
+        }
+        if (range.end_offset > directory.icc_declared_profile_bytes) {
+            evidence->tag_layout_range_ends_outside_declared_observed++;
+            evidence->tag_layout_all_ranges_within_declared = false;
+        }
+        if (range.padded_end_offset > directory.icc_declared_profile_bytes) {
+            evidence->tag_layout_padding_spans_unavailable++;
+            evidence->tag_layout_padding_proof_complete = false;
+        } else {
+            for (uint64_t pos = range.end_offset;
+                 pos < range.padded_end_offset; pos++) {
+                evidence->tag_layout_padding_bytes_examined++;
+                if (data[pos] != 0) {
+                    evidence->tag_layout_nonzero_padding_bytes_observed++;
+                }
+            }
+        }
+        if (range.padded_end_offset > frontier) {
+            frontier = range.padded_end_offset;
+        }
+    }
+    evidence->tag_layout_last_padded_end = frontier;
+    evidence->tag_layout_last_padded_end_matches_declared =
+        frontier == directory.icc_declared_profile_bytes;
+    evidence->tag_layout_proof_complete =
+        evidence->tag_layout_status == IccLayoutAnalysisStatus::Complete &&
+        evidence->tag_layout_padding_proof_complete;
 }
 
 static void TiffMessage(bool error, const char *module, const char *format, va_list args)
@@ -958,9 +1235,13 @@ static int InspectCurrentDirectory(TIFF *tiff, bool is_subifd,
         evidence->profile_directories++;
         evidence->icc_carrier_bytes_observed += profile_size;
         const icUInt8Number *begin = static_cast<const icUInt8Number *>(profile_bytes);
+        bool selected_field = evidence->selected_directory == UINT_MAX;
         {
             ScopedMicrosecondTimer timer(&evidence->field_analysis_microseconds);
             AnalyzeIccField(begin, profile_size, !directory.icc_too_large, directory);
+            if (selected_field) {
+                AnalyzeIccTagDataLayout(begin, directory, evidence);
+            }
         }
         if (directory.icc_hashes_computed) {
             evidence->icc_fields_hashed++;
@@ -969,7 +1250,7 @@ static int InspectCurrentDirectory(TIFF *tiff, bool is_subifd,
                 directory.icc_declared_profile_bytes +
                 directory.icc_trailing_bytes;
         }
-        if (evidence->selected_directory == UINT_MAX) {
+        if (selected_field) {
             evidence->selected_directory = ordinal;
             evidence->embedded_bytes = profile_size;
             if (directory.icc_sha256[0]) {
@@ -1234,6 +1515,15 @@ static void PrintJsonHash(const char *name, const char *value)
     }
 }
 
+static void PrintJsonNullableBoolean(const char *name, bool known, bool value)
+{
+    if (known) {
+        printf("\"%s\":%s,", name, value ? "true" : "false");
+    } else {
+        printf("\"%s\":null,", name);
+    }
+}
+
 static void PrintProfileHeaderJson(const TiffDirectoryEvidence *directory)
 {
     printf("\"profileHeader\":{");
@@ -1396,6 +1686,106 @@ static void PrintTagDirectoryJson(const TiffEvidence& evidence,
     printf("]},");
 }
 
+static void PrintTagDataLayoutJson(const TiffEvidence& evidence)
+{
+    bool complete =
+        evidence.tag_layout_status == IccLayoutAnalysisStatus::Complete;
+    const char *reason = IccLayoutReasonName(evidence.tag_layout_reason);
+    printf("\"tagDataLayout\":{\"analysisStatus\":\"%s\",\"reason\":",
+           IccLayoutAnalysisStatusName(evidence.tag_layout_status));
+    if (reason) {
+        printf("\"%s\",", reason);
+    } else {
+        printf("null,");
+    }
+    printf("\"proofComplete\":%s,\"declaredEntries\":%u,"
+           "\"examinedEntries\":%u,\"entryLimit\":%u,"
+           "\"reportLimitReached\":%s,\"tagTableEndOffset\":%llu,"
+           "\"uniqueRangesObserved\":%u,"
+           "\"exactSharedReferencesObserved\":%u,"
+           "\"duplicateSignatureReferencesObserved\":%u,"
+           "\"partialOverlapPairsObserved\":%u,"
+           "\"sequenceBreaksObserved\":%u,"
+           "\"unexpectedGapBytesObserved\":%llu,"
+           "\"rangeEndsOutsideDeclaredProfileObserved\":%u,"
+           "\"paddingBytesExamined\":%llu,"
+           "\"paddingSpansUnavailable\":%u,"
+           "\"nonZeroPaddingBytesObserved\":%u,"
+           "\"lastPaddedEndOffset\":%llu,",
+           evidence.tag_layout_proof_complete ? "true" : "false",
+           evidence.tag_layout_entries_declared,
+           evidence.tag_layout_entries_examined, kMaxReportedTags,
+           evidence.tag_layout_status == IccLayoutAnalysisStatus::Bounded
+               ? "true" : "false",
+           static_cast<unsigned long long>(evidence.tag_layout_tag_table_end),
+           evidence.tag_layout_unique_ranges_observed,
+           evidence.tag_layout_exact_shared_references_observed,
+           evidence.tag_layout_duplicate_signatures_observed,
+           evidence.tag_layout_partial_overlap_pairs_observed,
+           evidence.tag_layout_sequence_breaks_observed,
+           static_cast<unsigned long long>(
+               evidence.tag_layout_unexpected_gap_bytes_observed),
+           evidence.tag_layout_range_ends_outside_declared_observed,
+           static_cast<unsigned long long>(
+               evidence.tag_layout_padding_bytes_examined),
+           evidence.tag_layout_padding_spans_unavailable,
+           evidence.tag_layout_nonzero_padding_bytes_observed,
+           static_cast<unsigned long long>(evidence.tag_layout_last_padded_end));
+
+    PrintJsonNullableBoolean(
+        "duplicateSignaturesAbsent",
+        complete || evidence.tag_layout_duplicate_signatures_observed != 0,
+        evidence.tag_layout_duplicate_signatures_observed == 0);
+    PrintJsonNullableBoolean(
+        "allTagDataRangesWithinDeclaredProfile",
+        complete ||
+            evidence.tag_layout_range_ends_outside_declared_observed != 0,
+        evidence.tag_layout_all_ranges_within_declared);
+    PrintJsonNullableBoolean(
+        "firstTagDataImmediatelyAfterTagTable",
+        complete && evidence.tag_layout_unique_ranges_observed != 0,
+        evidence.tag_layout_first_data_immediately_after_table);
+    PrintJsonNullableBoolean(
+        "uniqueTagDataRangesContiguous", complete,
+        evidence.tag_layout_sequence_breaks_observed == 0);
+    PrintJsonNullableBoolean(
+        "onlyExactSharedRangesOverlap",
+        complete || evidence.tag_layout_partial_overlap_pairs_observed != 0,
+        evidence.tag_layout_partial_overlap_pairs_observed == 0);
+    PrintJsonNullableBoolean(
+        "allPaddingBytesZero",
+        complete && evidence.tag_layout_padding_proof_complete,
+        evidence.tag_layout_nonzero_padding_bytes_observed == 0);
+    PrintJsonNullableBoolean(
+        "lastPaddedEndMatchesDeclaredProfile", complete,
+        evidence.tag_layout_last_padded_end_matches_declared);
+
+    printf("\"entries\":[");
+    for (unsigned int i = 0; i < evidence.tag_layout_entries_examined; i++) {
+        const IccTagLayoutEntryEvidence& entry =
+            evidence.tag_layout_entries[i];
+        printf("%s{\"index\":%u,\"signature\":\"%s\","
+               "\"signatureRaw\":%u,\"offset\":%u,\"size\":%u,"
+               "\"endOffset\":%llu,\"paddedEndOffset\":%llu,"
+               "\"offsetAligned\":%s,"
+               "\"offsetAtOrAfterTagTable\":%s,"
+               "\"endWithinDeclaredProfile\":%s,"
+               "\"duplicateSignature\":%s,\"sharesExactRange\":%s,"
+               "\"partialOverlapObserved\":%s}",
+               i ? "," : "", i, SignatureJsonText(entry.signature).c_str(),
+               entry.signature, entry.offset, entry.size,
+               static_cast<unsigned long long>(entry.end_offset),
+               static_cast<unsigned long long>(entry.padded_end_offset),
+               entry.offset_aligned ? "true" : "false",
+               entry.offset_at_or_after_tag_table ? "true" : "false",
+               entry.end_within_declared_profile ? "true" : "false",
+               entry.duplicate_signature ? "true" : "false",
+               entry.shares_exact_range ? "true" : "false",
+               entry.partial_overlap_observed ? "true" : "false");
+    }
+    printf("]},");
+}
+
 static void PrintEvidenceJson(const char *src_path, const char *dst_path,
                               const SandboxResult& result, const TiffEvidence& evidence,
                               bool qa_flags)
@@ -1501,6 +1891,7 @@ static void PrintEvidenceJson(const char *src_path, const char *dst_path,
             ? &evidence.directories[evidence.selected_directory] : nullptr;
     PrintIccPrecisionJson(selected_directory);
     PrintTagDirectoryJson(evidence, selected_directory);
+    PrintTagDataLayoutJson(evidence);
     printf("\"extracted\":%s,\"opened\":%s,\"tagsLoaded\":%s,",
            evidence.extraction_complete ? "true" : "false",
            evidence.icc_opened ? "true" : "false",
