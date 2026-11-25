@@ -42,6 +42,8 @@
 #include <climits>
 #include <ctime>
 
+#include "IccFileUtil.h"
+
 static bool ColorBleedStrictSanitizers()
 {
     const char *value = getenv("COLORBLEED_STRICT_SANITIZERS");
@@ -133,12 +135,16 @@ struct SandboxResult {
 
     void Report(const char* operation, const char* filename) const {
         char status[64];
+        std::string safe_operation = icSanitizeConsoleText(
+            operation ? operation : "");
+        std::string safe_filename = icSanitizeConsoleText(
+            filename ? filename : "");
         fprintf(stderr, "\n");
         fprintf(stderr, "+------------------------------------------------------+\n");
         fprintf(stderr, "| ColorBleed Sandbox Report                           |\n");
         fprintf(stderr, "+------------------------------------------------------+\n");
-        fprintf(stderr, "| Operation: %-40.40s |\n", operation);
-        fprintf(stderr, "| File:      %-40.40s |\n", filename);
+        fprintf(stderr, "| Operation: %-40.40s |\n", safe_operation.c_str());
+        fprintf(stderr, "| File:      %-40.40s |\n", safe_filename.c_str());
 
         if (SanitizerFinding()) {
             fprintf(stderr, "| Status:    %-40.40s |\n", "*** SANITIZER FINDING ***");
@@ -154,7 +160,7 @@ struct SandboxResult {
             if (oom_killed)
                 fprintf(stderr, "| Detail:    %-40.40s |\n", "Memory limit exceeded");
         } else {
-            snprintf(status, sizeof(status), "ABNORMAL EXIT (code %d)", exit_code);
+            snprintf(status, sizeof(status), "SOFT FAILURE (code %d)", exit_code);
             fprintf(stderr, "| Status:    %-40.40s |\n", status);
         }
 
@@ -162,6 +168,9 @@ struct SandboxResult {
             fprintf(stderr, "| Output:    %-40.40s |\n", "PARTIAL (recovered after signal)");
 
         fprintf(stderr, "+------------------------------------------------------+\n");
+        if (safe_filename.size() > 40) {
+            fprintf(stderr, "[ColorBleed] Full file: %s\n", safe_filename.c_str());
+        }
         fprintf(stderr, "\n");
     }
 };

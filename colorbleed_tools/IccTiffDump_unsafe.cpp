@@ -366,6 +366,11 @@ static bool IsHelpFlag(const char *arg)
     return arg && (!strcmp(arg, "-h") || !strcmp(arg, "--help"));
 }
 
+static bool IsVersionFlag(const char *arg)
+{
+    return arg && !strcmp(arg, "--version");
+}
+
 static const char *ModeName(OutputMode mode)
 {
     switch (mode) {
@@ -376,18 +381,61 @@ static const char *ModeName(OutputMode mode)
     return "unknown";
 }
 
-static void PrintUsage()
+static void PrintVersion(FILE *stream)
 {
-    printf("iccTiffDump_unsafe built with IccProfLib Version " ICCPROFLIBVER
-           " and %s\n", TIFFGetVersion());
-    printf("Usage: iccTiffDump_unsafe [--verbose|--summary|--evidence-json] [--qa-flags] "
-           "[--extract-all output-dir] input.tif [embedded.icc]\n");
-    printf("  --verbose       Full escaped TIFF directory and ICC tag dump (default).\n");
-    printf("  --summary       Compact human-readable phase and result output.\n");
-    printf("  --evidence-json Emit one JSON evidence object on stdout.\n");
-    printf("  --qa-flags      Add image-decoding and traversal QA flags to JSON evidence.\n");
-    printf("  --extract-all   Atomically publish every visited ICC field in a new directory.\n");
-    printf("  Optional extraction atomically preserves the original embedded ICC bytes.\n");
+    const char *raw_tiff_version = TIFFGetVersion();
+    std::string tiff_version = raw_tiff_version ? raw_tiff_version : "unknown";
+    size_t line_end = tiff_version.find_first_of("\r\n");
+    if (line_end != std::string::npos) {
+        tiff_version.resize(line_end);
+    }
+    fprintf(stream, "iccTiffDump_unsafe IccProfLib=" ICCPROFLIBVER
+            " libtiff=%s\n", tiff_version.c_str());
+}
+
+static void PrintUsage(FILE *stream)
+{
+    PrintVersion(stream);
+    fprintf(stream, "Usage:\n");
+    fprintf(stream, "  iccTiffDump_unsafe [options] input.tif [embedded.icc]\n");
+    fprintf(stream, "  iccTiffDump_unsafe [options] --extract-all output-dir input.tif\n");
+    fprintf(stream, "  iccTiffDump_unsafe --help | --version\n");
+    fprintf(stream, "Options:\n");
+    fprintf(stream, "  --verbose       Full escaped TIFF directory and ICC tag dump (default).\n");
+    fprintf(stream, "  --summary       Compact human-readable phase and result output.\n");
+    fprintf(stream, "  --evidence-json Emit one JSON evidence object on stdout.\n");
+    fprintf(stream, "  --qa-flags      Add QA flags; requires --evidence-json.\n");
+    fprintf(stream, "  --extract-all DIR\n");
+    fprintf(stream, "                  Atomically publish every visited ICC field in DIR.\n");
+    fprintf(stream, "  --              End option parsing for dash-prefixed paths.\n");
+    fprintf(stream, "  -h, --help      Show this help and exit.\n");
+    fprintf(stream, "  --version       Show linked component versions and exit.\n");
+    fprintf(stream, "Options may precede or follow positional paths until '--'.\n");
+    fprintf(stream, "Positional embedded.icc and --extract-all are mutually exclusive.\n");
+}
+
+static int UsageError(const char *format, ...)
+    __attribute__((format(printf, 1, 2)));
+
+static int UsageError(const char *format, ...)
+{
+    fprintf(stderr, "[ColorBleed] ERROR: ");
+    va_list args;
+    va_start(args, format);
+    vfprintf(stderr, format, args);
+    va_end(args);
+    fprintf(stderr, "\n");
+    PrintUsage(stderr);
+    return kExitUsage;
+}
+
+static std::string NormalizeExtractionDirectory(const char *path)
+{
+    std::string normalized = path ? path : "";
+    while (normalized.size() > 1 && normalized.back() == '/') {
+        normalized.pop_back();
+    }
+    return normalized;
 }
 
 static const char *DirectoryKindName(const TiffDirectoryEvidence& directory)
@@ -1444,8 +1492,16 @@ static bool PublishExtractionSet(const char *path, TiffEvidence *evidence)
 #endif
     if (rename_status != 0) {
         int rename_errno = errno;
-        fprintf(stderr, "[ColorBleed] ERROR: cannot publish extraction set '%s': %s\n",
-                icSanitizeConsoleText(path).c_str(), strerror(rename_errno));
+        if (rename_errno == EEXIST) {
+            fprintf(stderr,
+                    "[ColorBleed] ERROR: extraction-set output directory '%s' "
+                    "already exists; choose a new directory for each input\n",
+                    icSanitizeConsoleText(path).c_str());
+        } else {
+            fprintf(stderr,
+                    "[ColorBleed] ERROR: cannot publish extraction set '%s': %s\n",
+                    icSanitizeConsoleText(path).c_str(), strerror(rename_errno));
+        }
         return false;
     }
 
@@ -2819,7 +2875,11 @@ int main(int argc, char *argv[])
     setvbuf(stdout, nullptr, _IONBF, 0);
 
     if (argc == 2 && IsHelpFlag(argv[1])) {
-        PrintUsage();
+        PrintUsage(stdout);
+        return 0;
+    }
+    if (argc == 2 && IsVersionFlag(argv[1])) {
+        PrintVersion(stdout);
         return 0;
     }
 
@@ -2828,82 +2888,125 @@ int main(int argc, char *argv[])
     bool qa_flags = false;
     bool extract_all = false;
     const char *extract_all_path = nullptr;
-    int arg_index = 1;
-    while (arg_index < argc) {
+    bool end_of_options = false;
+    std::vector<const char *> positional;
+    positional.reserve(2);
+    for (int arg_index = 1; arg_index < argc; arg_index++) {
+        const char *arg = argv[arg_index];
+        if (!end_of_options && !strcmp(arg, "--")) {
+            end_of_options = true;
+            continue;
+        }
+        if (end_of_options || arg[0] != '-' || arg[1] == '\0') {
+            positional.push_back(arg);
+            continue;
+        }
+        if (IsHelpFlag(arg) || IsVersionFlag(arg)) {
+            return UsageError("option '%s' must be used alone",
+                              icSanitizeConsoleText(arg).c_str());
+        }
+
         OutputMode requested_mode = mode;
         bool is_mode = true;
-        if (!strcmp(argv[arg_index], "--verbose")) {
+        if (!strcmp(arg, "--verbose")) {
             requested_mode = OutputMode::Verbose;
-        } else if (!strcmp(argv[arg_index], "--summary")) {
+        } else if (!strcmp(arg, "--summary")) {
             requested_mode = OutputMode::Summary;
-        } else if (!strcmp(argv[arg_index], "--evidence-json")) {
+        } else if (!strcmp(arg, "--evidence-json")) {
             requested_mode = OutputMode::EvidenceJson;
         } else {
             is_mode = false;
         }
         if (is_mode) {
             if (mode_selected) {
-                PrintUsage();
-                return kExitUsage;
+                return UsageError("output mode specified more than once at '%s'",
+                                  icSanitizeConsoleText(arg).c_str());
             }
             mode = requested_mode;
             mode_selected = true;
-            arg_index++;
             continue;
         }
-        if (!strcmp(argv[arg_index], "--qa-flags")) {
+        if (!strcmp(arg, "--qa-flags")) {
             if (qa_flags) {
-                PrintUsage();
-                return kExitUsage;
+                return UsageError("option '--qa-flags' specified more than once");
             }
             qa_flags = true;
-            arg_index++;
             continue;
         }
-        if (!strcmp(argv[arg_index], "--extract-all")) {
-            if (extract_all || arg_index + 1 >= argc) {
-                PrintUsage();
-                return kExitUsage;
+        if (!strcmp(arg, "--extract-all")) {
+            if (extract_all) {
+                return UsageError("option '--extract-all' specified more than once");
+            }
+            if (arg_index + 1 >= argc ||
+                argv[arg_index + 1][0] == '\0' ||
+                (argv[arg_index + 1][0] == '-' && argv[arg_index + 1][1] != '\0')) {
+                return UsageError("option '--extract-all' requires a non-empty output directory");
             }
             extract_all = true;
             extract_all_path = argv[arg_index + 1];
-            arg_index += 2;
+            arg_index++;
             continue;
         }
-        break;
+        return UsageError("unknown option '%s'; use '--' before a dash-prefixed path",
+                          icSanitizeConsoleText(arg).c_str());
     }
     if (qa_flags && mode != OutputMode::EvidenceJson) {
-        fprintf(stderr, "[ColorBleed] ERROR: --qa-flags requires --evidence-json\n");
-        PrintUsage();
-        return kExitUsage;
+        return UsageError("option '--qa-flags' requires '--evidence-json'");
     }
 
-    int remaining = argc - arg_index;
-    if (remaining < 1 || remaining > (extract_all ? 1 : 2) ||
-        (remaining >= 1 && IsHelpFlag(argv[arg_index]))) {
-        PrintUsage();
-        return remaining == 1 && IsHelpFlag(argv[arg_index]) ? 0 : kExitUsage;
+    if (positional.empty()) {
+        if (extract_all) {
+            return UsageError("missing input TIFF after --extract-all output directory '%s'",
+                              icSanitizeConsoleText(extract_all_path).c_str());
+        }
+        return UsageError("missing input TIFF");
     }
+    if (extract_all && positional.size() > 1) {
+        return UsageError("--extract-all accepts one input TIFF and no positional output");
+    }
+    if (!extract_all && positional.size() > 2) {
+        return UsageError("expected input.tif and optional embedded.icc; got %zu positional arguments",
+                          positional.size());
+    }
+
+    const char *src_arg = positional[0];
+    const char *positional_dst = positional.size() == 2 ? positional[1] : nullptr;
 
     char resolved_src[PATH_MAX];
-    if (!realpath(argv[arg_index], resolved_src)) {
+    if (!realpath(src_arg, resolved_src)) {
         fprintf(stderr, "[ColorBleed] ERROR: cannot resolve input '%s': %s\n",
-                icSanitizeConsoleText(argv[arg_index]).c_str(), strerror(errno));
+                icSanitizeConsoleText(src_arg).c_str(), strerror(errno));
         if (mode == OutputMode::EvidenceJson) {
-            PrintPreflightEvidenceJson(argv[arg_index],
+            PrintPreflightEvidenceJson(src_arg,
                                        extract_all ? extract_all_path
-                                                   : (remaining == 2
-                                                          ? argv[arg_index + 1]
-                                                          : nullptr),
+                                                   : positional_dst,
                                        kExitNoInput, qa_flags, extract_all);
         }
         return kExitNoInput;
     }
 
     std::string safe_dst;
-    if (extract_all || remaining == 2) {
-        const char *raw_dst = extract_all ? extract_all_path : argv[arg_index + 1];
-        safe_dst = ValidateOutputPath(raw_dst);
+    std::string normalized_extract_all_path;
+    if (extract_all || positional_dst) {
+        const char *raw_dst = extract_all ? extract_all_path : positional_dst;
+        if (!raw_dst[0]) {
+            fprintf(stderr, "[ColorBleed] ERROR: output path must not be empty\n");
+        } else {
+            const char *validated_dst = raw_dst;
+            if (extract_all) {
+                normalized_extract_all_path = NormalizeExtractionDirectory(raw_dst);
+                validated_dst = normalized_extract_all_path.c_str();
+                if (normalized_extract_all_path == "/") {
+                    fprintf(stderr,
+                            "[ColorBleed] ERROR: extraction-set output directory "
+                            "must not be the filesystem root\n");
+                    validated_dst = "";
+                }
+            }
+            if (validated_dst[0]) {
+                safe_dst = ValidateOutputPath(validated_dst);
+            }
+        }
         if (extract_all && !safe_dst.empty() &&
             safe_dst.size() + 1 + kExtractionArtifactFilenameBytes >= PATH_MAX) {
             fprintf(stderr,

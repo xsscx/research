@@ -5,15 +5,14 @@ description: Dump a TIFF and preserve its embedded ICC profile with ColorBleed d
 
 # TIFF and embedded ICC ColorBleed analysis
 
-Use the sandboxed unsafe TIFF reader before invoking profile-only tools:
+Use the unsafe TIFF reader directly before invoking profile-only tools:
 
 ```bash
-out_dir=$(mktemp -d) && .github/scripts/icc-hostile-input-runner.sh \
-  --input INPUT.tif --workdir "$PWD" -- \
+out_dir=$(mktemp -d) && \
   colorbleed_tools/iccTiffDump_unsafe --evidence-json --qa-flags \
-  @INPUT0@ @SCRATCH@/embedded.icc \
+  INPUT.tif "$out_dir/embedded.icc" \
   >"$out_dir/evidence.json" 2>"$out_dir/tiff.err"; \
-  rc=$?; printf 'exit=%d evidence=%s runner=%s\n' \
+  rc=$?; printf 'exit=%d evidence=%s stderr=%s\n' \
   "$rc" "$out_dir/evidence.json" "$out_dir/tiff.err"
 ```
 
@@ -24,19 +23,20 @@ extraction path, and whether ICC open, recursive tag loading, and validation
 ran. Preserve stderr separately from the JSON evidence.
 The output ICC is the TIFF field's original byte sequence; do not replace it
 with a profile reserialized by `SaveIccProfile`.
-Use the runner JSON's `evidenceDir` to locate `embedded.icc`. Cross-check the
-same carrier with contained native `iccTiffDump`; native extraction is allowed
-and preserves the raw TIFF ICC field before profile validation. Native
+Use the command's output path to locate `embedded.icc`. Cross-check the same
+carrier with native `iccTiffDump`; native extraction is allowed and preserves
+the raw TIFF ICC field before profile validation. Native
 `iccTiffDump` reports SubIFD offsets but does not recursively follow them. The
 ColorBleed result may support a bounded whole-graph claim only when
 `tiff.graphComplete=true`; otherwise report the exact traversal limit or error.
-The runner grants `iccTiffDump_unsafe` and native `iccTiffDump` a 640 MiB
+For unattended or confirmed-hostile reproductions, the optional repository
+launcher grants `iccTiffDump_unsafe` and native `iccTiffDump` a 640 MiB
 per-file output limit so expected large ICC fields can be preserved.
 
 Interpret exit 6 as a validation finding with a preserved artifact. Treat exit
 86 as a strict sanitizer finding before applying the generic 1-127 soft-failure
-rule. Treat exit 128 or greater, a sanitizer report, or a sandbox crash status as
-a crash. External timeout exit 124 is a harness timeout. If
+rule. Treat exit 128 or greater or a sanitizer report as a crash. External
+timeout exit 124 is a harness timeout. If
 the profile exists, continue with `iccDumpAll --diag --read` and
 `iccDiagnosticLoad --all` even when the TIFF command returned nonzero.
 

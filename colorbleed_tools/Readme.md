@@ -67,14 +67,27 @@ complete set as one new directory before parsing the selected field. A graph,
 staging, resource, or publication failure publishes none of the set.
 
 ```
-Usage: iccTiffDump_unsafe [--verbose|--summary|--evidence-json] [--qa-flags] [--extract-all output-dir] input.tif [embedded.icc]
+Usage:
+  iccTiffDump_unsafe [options] input.tif [embedded.icc]
+  iccTiffDump_unsafe [options] --extract-all output-dir input.tif
+  iccTiffDump_unsafe --help | --version
 ```
 
 The positional `embedded.icc` mode is unchanged and is mutually exclusive with
 `--extract-all output-dir`. The output directory must not already exist.
+One or more trailing `/` characters are accepted on the extraction directory
+argument. Batch invocations must select a new output directory for each input;
+an existing directory is rejected rather than merged or replaced.
 Artifacts use deterministic names containing traversal ordinal, directory kind,
 directory offset, and the complete field SHA-256. Repeated profile bytes remain
 separate files so directory provenance is not lost.
+
+Options may appear before or after positional paths. `--` ends option parsing
+for a dash-prefixed path. Exactly one of `--verbose`, `--summary`, and
+`--evidence-json` may be supplied. `--qa-flags` requires `--evidence-json`.
+Repeated modes and flags, unknown options, missing option values, missing input,
+and excess positional arguments return exit 64 with a specific diagnostic on
+stderr. `--help` and `--version` must be used alone and write to stdout.
 
 The default `--verbose` mode emits escaped TIFF metadata and a bounded ICC tag
 dump. `--summary` prints one compact result line. `--evidence-json` reserves
@@ -83,6 +96,9 @@ to stderr. Add `--qa-flags` to JSON mode to record that no image pixels were
 decoded, whether the complete bounded directory graph was inspected, and
 whether traversal limits or cyclic references were observed. Automation must
 use the JSON mode instead of scraping presentation text.
+The verbose sandbox box labels non-crash exits 1-127 as soft failures. When an
+escaped input path does not fit in the box, the complete path follows it on a
+separate stderr line.
 
 Evidence records main/SubIFD provenance and parentage, offsets, dimensions,
 pixel counts, stripped/tiled geometry, block counts, sample and codec fields,
