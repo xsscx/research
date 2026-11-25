@@ -18,7 +18,7 @@ require() {
     fi
 }
 
-for command_name in cmp jq python3 rg sha256sum timeout; do
+for command_name in cmp jq python3 rg sha256sum stat timeout; do
     if ! command -v "$command_name" >/dev/null 2>&1; then
         printf '[FAIL] missing required command: %s\n' "$command_name" >&2
         exit 69
@@ -151,11 +151,12 @@ for config in $configs; do
         .sandbox.exitCode == 0' \
         "$config_dir/no-profile/stdout"
 
-    run_case "$config" missing-input 66 "$tool" --evidence-json \
+    run_case "$config" missing-input 66 "$tool" --evidence-json --qa-flags \
         "$out_root/fixtures/does-not-exist.tif"
     check "$config" missing-input evidence jq -e \
         '.outcome == "soft-failure" and .sandbox.exitCode == 66 and
-         .tiff.directoriesRead == 0 and .icc.extracted == false' \
+         .tiff.directoriesRead == 0 and .tiff.iccFieldLimitExceeded == false and
+         .icc.extracted == false and .qaFlags.geometryReported == false' \
         "$config_dir/missing-input/stdout"
 
     no_profile_out="$config_dir/no-profile.icc"
@@ -304,12 +305,38 @@ for config in $configs; do
     check "$config" multiple-icc byte-equality cmp -s "$source_icc" "$multiple_out"
     check "$config" multiple-icc evidence jq -e \
         '.tiff.directoriesRead == 2 and .tiff.iccDirectories == 2 and
+         .tiff.iccFieldLimitExceeded == false and
          .tiff.selectedDirectory == 0 and
          [.tiff.directories[].icc.lengthStatus] == ["exact", "exact"] and
          .telemetry.iccCarrierBytesObserved == (2 * .icc.carrierBytes) and
          .telemetry.iccFieldsHashed == 2 and
          .telemetry.iccHashInputBytes == (4 * .icc.carrierBytes)' \
          "$config_dir/multiple-icc/stdout"
+
+    mixed_limit_out="$config_dir/mixed-limit.icc"
+    source_bytes=$(stat -Lc '%s' "$source_icc")
+    run_case "$config" mixed-later-oversize 9 env \
+        COLORBLEED_MAX_ICC_BYTES="$source_bytes" \
+        "$tool" --evidence-json "$out_root/fixtures/mixed-limit.tif" \
+        "$mixed_limit_out"
+    check "$config" mixed-later-oversize no-output test ! -e "$mixed_limit_out"
+    # shellcheck disable=SC2016  # $source_bytes is a jq variable.
+    check "$config" mixed-later-oversize evidence jq -e \
+        --argjson source_bytes "$source_bytes" \
+        '.tiff.directoriesRead == 2 and .tiff.mainDirectories == 2 and
+         .tiff.iccDirectories == 2 and .tiff.mainChainComplete == true and
+         .tiff.graphComplete == true and .tiff.iccFieldLimitExceeded == true and
+         [.tiff.directories[].icc.tooLarge] == [false, true] and
+         [.tiff.directories[].icc.hashesComputed] == [true, false] and
+         .icc.tooLarge == false and .icc.extracted == false and
+         .telemetry.iccFieldsHashed == 1 and
+         .telemetry.selectedBytesStaged == $source_bytes and
+         .telemetry.selectedBytesPublished == 0 and
+         .sandbox.exitCode == 9' "$config_dir/mixed-later-oversize/stdout"
+    if find "$config_dir" -maxdepth 1 -name 'mixed-limit.icc.tmp-*' \
+        -print -quit | rg -q .; then
+        record "$config" mixed-later-oversize:temporary-leak - FAIL
+    fi
 
     subifd_out="$config_dir/subifd.icc"
     run_case "$config" subifd-icc 0 "$tool" --evidence-json --qa-flags \
@@ -416,7 +443,7 @@ for config in $configs; do
     check "$config" oversize-limit evidence jq -e \
         '.tiff.directoriesRead == 2 and .tiff.mainDirectories == 2 and
         .tiff.iccDirectories == 2 and .tiff.mainChainComplete == true and
-        .tiff.graphComplete == true and
+        .tiff.graphComplete == true and .tiff.iccFieldLimitExceeded == true and
         [.tiff.directories[].icc.tooLarge] == [true, true] and
         [.tiff.directories[].icc.hashesComputed] == [false, false] and
         [.tiff.directories[].icc.lengthStatus] == ["exact", "exact"] and

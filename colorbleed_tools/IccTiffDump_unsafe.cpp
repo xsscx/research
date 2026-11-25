@@ -142,6 +142,7 @@ struct TiffEvidence {
     bool icc_opened;
     bool tags_loaded;
     bool profile_too_large;
+    bool any_profile_too_large;
     bool big_tiff;
     bool big_endian;
     bool main_chain_complete;
@@ -377,12 +378,12 @@ static std::string Sha256Hex(const icUInt8Number *data, size_t size)
 static void AnalyzeIccField(const icUInt8Number *data, uint32_t size,
                             bool compute_hashes, TiffDirectoryEvidence& directory)
 {
-    // docs/iccDEV/specifications/ICC.1-2022-05.pdf, sections 7.1 and 7.2.2:
-    // the profile starts with a
-    // 128-byte header; bytes 0..3 declare the exact total profile size; the
-    // four-byte tag count at byte 128 begins the tag table.  Keep this
-    // declaration separate from the enclosing TIFF field size so malformed
-    // profiles cannot redefine the byte-exact extraction boundary.
+    // docs/iccDEV/specifications/ICC.1-2022-05.pdf, sections 7.1, 7.2.2,
+    // and 7.3, and ICC.2-2023.pdf, sections 7.1, 7.2.4, and 7.3: the profile
+    // starts with a 128-byte header; bytes 0..3 declare the exact total
+    // profile size; the four-byte tag count at byte 128 begins the tag table.
+    // Keep this declaration separate from the enclosing TIFF field size so
+    // malformed profiles cannot redefine the byte-exact extraction boundary.
     directory.has_icc = true;
     directory.icc_bytes = size;
     directory.icc_declared_profile_bytes = size;
@@ -952,6 +953,8 @@ static int InspectCurrentDirectory(TIFF *tiff, bool is_subifd,
     if (TIFFGetField(tiff, TIFFTAG_ICCPROFILE, &profile_size, &profile_bytes) == 1 &&
         profile_bytes && profile_size > 0) {
         directory.icc_too_large = profile_size > EmbeddedProfileLimit();
+        evidence->any_profile_too_large =
+            evidence->any_profile_too_large || directory.icc_too_large;
         evidence->profile_directories++;
         evidence->icc_carrier_bytes_observed += profile_size;
         const icUInt8Number *begin = static_cast<const icUInt8Number *>(profile_bytes);
@@ -1135,9 +1138,9 @@ static int DumpTiff(const char *src_path, const char *dst_path,
                evidence->subifd_directories, evidence->profile_directories);
     }
 
-    if (evidence->profile_too_large) {
+    if (evidence->any_profile_too_large) {
         fprintf(stderr,
-                "[ColorBleed] ERROR: embedded ICC profile exceeds %u-byte limit\n",
+                "[ColorBleed] ERROR: an embedded ICC field exceeds %u-byte limit\n",
                 EmbeddedProfileLimit());
         return 9;
     }
@@ -1412,11 +1415,12 @@ static void PrintEvidenceJson(const char *src_path, const char *dst_path,
     printf("\"directoriesRead\":%u,\"mainDirectories\":%u,"
            "\"subIfdDirectories\":%u,\"subIfdReferences\":%u,"
            "\"duplicateOffsetReferences\":%u,\"cycleReferences\":%u,"
-           "\"iccDirectories\":%u,",
+           "\"iccDirectories\":%u,\"iccFieldLimitExceeded\":%s,",
            evidence.directories_read, evidence.main_directories,
            evidence.subifd_directories, evidence.subifd_references,
            evidence.duplicate_offset_references, evidence.cycle_references,
-           evidence.profile_directories);
+           evidence.profile_directories,
+           evidence.any_profile_too_large ? "true" : "false");
     if (evidence.selected_directory == UINT_MAX) {
         printf("\"selectedDirectory\":null,\"selectedDirectoryKind\":null,");
     } else {
@@ -1514,7 +1518,7 @@ static void PrintEvidenceJson(const char *src_path, const char *dst_path,
                "\"extractionPreservesSourceBytes\":true,"
                "\"byteExactExtraction\":%s,\"artifactPublished\":%s,"
                "\"selectedFieldStagedComplete\":%s,"
-               "\"geometryReported\":true,\"directoryGraphComplete\":%s,"
+               "\"geometryReported\":%s,\"directoryGraphComplete\":%s,"
                "\"mainChainComplete\":%s,\"subIfdTraversalComplete\":%s,"
                "\"directoryLimitReached\":%s,\"depthLimitReached\":%s,"
                "\"cycleReferencesObserved\":%s,",
@@ -1522,6 +1526,7 @@ static void PrintEvidenceJson(const char *src_path, const char *dst_path,
                evidence.extraction_complete ? "true" : "false",
                selected_directory && evidence.selected_bytes_staged ==
                        selected_directory->icc_bytes ? "true" : "false",
+               evidence.directories_read ? "true" : "false",
                evidence.graph_complete ? "true" : "false",
                evidence.main_chain_complete ? "true" : "false",
                evidence.subifd_traversal_complete ? "true" : "false",

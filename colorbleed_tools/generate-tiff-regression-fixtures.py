@@ -217,6 +217,7 @@ def main():
         "noncompliant.tif": build_tiff([bytes(noncompliant)]),
         "nested-depth-512.tif": build_tiff([nested]),
         "multiple-icc.tif": build_tiff([source, source]),
+        "mixed-limit.tif": build_tiff([source, trailing_carrier]),
         "subifd-icc.tif": build_subifd_tiff(source),
         "cyclic-subifd.tif": build_subifd_tiff(
             source, child_subifd_offset=8

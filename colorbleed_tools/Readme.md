@@ -84,11 +84,11 @@ warning/error counts, and the final sandbox result. Cyclic and duplicate
 references are counted and never followed twice.
 
 The TIFF field and the ICC header declaration are reported separately. ICC.1
-defines bytes 0 to 3 as a big-endian profile size that is the exact size of the
-header, tag table, tag data, and final tag padding. The ICC TIFF embedding note
-defines tag 34675 as one UNDEFINED field whose count is the complete embedded
-profile size and directs a TIFF reader to extract that field intact. ColorBleed
-therefore never truncates extraction to the ICC header value.
+and ICC.2 define bytes 0 to 3 as a big-endian profile size that is the exact
+size of the header, tag table, tag data, and final tag padding. The ICC TIFF
+embedding note defines tag 34675 as one UNDEFINED field whose count is the
+complete embedded profile size and directs a TIFF reader to extract that field
+intact. ColorBleed therefore never truncates extraction to the ICC header value.
 
 The legacy JSON fields `bytes` and `sha256` remain aliases for
 `carrierBytes` and `carrierSha256`. Additive evidence reports the raw
@@ -169,17 +169,24 @@ raw declared-size agreement, whether the declared size is structurally usable,
 trailing carrier data, hash completion, ICC header signature validity, and
 tag-table containment. A missing or too-short structure
 is represented by JSON null where a conformance claim cannot be made.
+`geometryReported` is true only after at least one TIFF directory was read.
+`tiff.iccFieldLimitExceeded` reports whether any visited ICC field exceeded the
+configured operator ceiling; the selected field's state remains available as
+`icc.tooLarge`, and every directory retains its own `icc.tooLarge` value.
 
 Normative and supporting sources are checked in as
 `../docs/iccDEV/specifications/ICC.1-2022-05.pdf` and
+`../docs/iccDEV/specifications/ICC.2-2023.pdf`, with TIFF embedding guidance in
 `../docs/iccDEV/specifications/ICC-Technote-ProfileEmbedding.pdf`.
 
 Limits are 8 GiB virtual memory outside ASan, 120 CPU seconds, 120 wall seconds,
 4 GiB output, 256 unique TIFF directories, 16 nested SubIFD levels, and 20
 libtiff warning/error messages of each kind. The TIFF ICC field uses its natural
 32-bit byte-count range by default. Tests or operators may set a lower field
-ceiling with `COLORBLEED_MAX_ICC_BYTES`; invalid values are ignored. The selected
-ICC is staged to a file while the graph is traversed and is parsed through
+ceiling with `COLORBLEED_MAX_ICC_BYTES`; invalid values are ignored. If any
+visited ICC field exceeds that ceiling, the bounded graph is still reported but
+no selected artifact is published. The selected ICC is staged to a file while
+the graph is traversed and is parsed through
 iccDEV's file-backed reader, avoiding a second profile-sized in-memory copy.
 Extraction stages beside the destination; report-only runs use `TMPDIR` or
 `/tmp` when `TMPDIR` is unset.
@@ -196,7 +203,7 @@ Extraction stages beside the destination; report-only runs use `TMPDIR` or
 | 6 | Embedded bytes were preserved but validation was noncompliant or critical | Complete output when requested |
 | 7 | Atomic extraction could not be published, including an existing destination | Existing destination remains unchanged |
 | 8 | TIFF graph traversal failed or reached a directory/depth bound | No newly published output |
-| 9 | Embedded ICC exceeds an operator-supplied byte ceiling | No output |
+| 9 | Any visited embedded ICC field exceeds an operator-supplied byte ceiling | No output |
 | 64 | Invalid command or output path | No output |
 | 66 | Input path could not be resolved | No output |
 | 70 | Shared evidence allocation failed | No output |
