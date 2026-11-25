@@ -54,31 +54,38 @@ Build manually: `make iccDiagnosticLoad` or compile directly against iccDEV.
 
 ### iccTiffDump_unsafe
 
-Reads TIFF directories with libtiff, logs the TIFF and ICC phases, and exercises
-the vanilla iccDEV profile parser under the ColorBleed resource sandbox. When an
-output path is supplied, the first embedded profile is written to a sibling
-temporary file and atomically published before iccDEV parsing. Validation and
-parser failures do not suppress the complete forensic artifact. Existing output
-files are refused.
+Reads the bounded main-IFD and nested-SubIFD graph with libtiff, logs the TIFF
+and ICC phases, and exercises the vanilla iccDEV profile parser under the
+ColorBleed resource sandbox. Main IFDs are inventoried first, followed by
+breadth-first SubIFDs. When an output path is supplied, the first main-chain
+profile, or the first reachable SubIFD profile when no main-chain profile
+exists, is written to a sibling temporary file and atomically published before
+iccDEV parsing. Validation and parser failures do not suppress the complete
+forensic artifact. Existing output files are refused.
 
 ```
-Usage: iccTiffDump_unsafe [--verbose|--summary|--evidence-json] input.tif [embedded.icc]
+Usage: iccTiffDump_unsafe [--verbose|--summary|--evidence-json] [--qa-flags] input.tif [embedded.icc]
 ```
 
-The default `--verbose` mode emits escaped TIFF metadata and a bounded ICC
-tag dump. `--summary` prints one compact result line. `--evidence-json` reserves
-stdout for one `colorbleed-tiff-evidence/v1` object and sends diagnostic text to
-stderr. Automation must use the JSON mode instead of scraping presentation text.
+The default `--verbose` mode emits escaped TIFF metadata and a bounded ICC tag
+dump. `--summary` prints one compact result line. `--evidence-json` reserves
+stdout for one `colorbleed-tiff-evidence/v1` object and sends diagnostic text
+to stderr. Add `--qa-flags` to JSON mode to record that no image pixels were
+decoded, whether the complete bounded directory graph was inspected, and
+whether traversal limits or cyclic references were observed. Automation must
+use the JSON mode instead of scraping presentation text.
 
-Evidence records the selected TIFF directory, directory and embedded-profile
-counts, embedded byte length and SHA-256, extraction completion, ICC open and
-recursive-tag-load states, validation status, libtiff warning/error counts, and
-the final sandbox result. The tool reports every ICC-bearing directory and uses
-the first for diagnostics and extraction.
+Evidence records main/SubIFD provenance and parentage, offsets, dimensions,
+pixel counts, stripped/tiled geometry, block counts, sample and codec fields,
+resolution, SubIFD references, and every ICC field's byte length and SHA-256.
+It also records graph completeness, the selected directory, extraction
+completion, ICC open and recursive-tag-load states, validation status, libtiff
+warning/error counts, and the final sandbox result. Cyclic and duplicate
+references are counted and never followed twice.
 
 Limits are 4 GiB virtual memory outside ASan, 60 CPU seconds, 30 wall seconds,
-512 MiB output, 256 TIFF directories, 20 libtiff warning/error messages of each
-kind, and a 512 MiB embedded ICC field.
+512 MiB output, 256 unique TIFF directories, 16 nested SubIFD levels, 20
+libtiff warning/error messages of each kind, and a 512 MiB embedded ICC field.
 Tests may lower the ICC field ceiling with `COLORBLEED_MAX_ICC_BYTES`; invalid or
 higher values are ignored.
 
@@ -93,7 +100,7 @@ higher values are ignored.
 | 5 | Embedded bytes were preserved but recursive tag loading failed or hit its bound | Complete output when requested |
 | 6 | Embedded bytes were preserved but validation was noncompliant or critical | Complete output when requested |
 | 7 | Atomic extraction could not be published, including an existing destination | Existing destination remains unchanged |
-| 8 | TIFF directory traversal failed | No newly published output unless extraction had already completed |
+| 8 | TIFF graph traversal failed or reached a directory/depth bound | No newly published output |
 | 9 | Embedded ICC exceeds the explicit byte ceiling | No output |
 | 64 | Invalid command or output path | No output |
 | 66 | Input path could not be resolved | No output |
@@ -165,7 +172,7 @@ make test        # build tools and run tests
 ```
 ./iccToJson_unsafe ../test-profiles/sRGB_D65_MAT.icc /tmp/profile.json
 ./iccFromJson_unsafe /tmp/profile.json /tmp/profile-json.icc
-./iccTiffDump_unsafe --evidence-json \
+./iccTiffDump_unsafe --evidence-json --qa-flags \
   test-data/1x1-rgb8--sRGB_v4_ICC_preference.tiff /tmp/embedded.icc
 ./iccJpegDump_unsafe --forensic input.jpg /tmp/embedded-jpeg.icc
 ```

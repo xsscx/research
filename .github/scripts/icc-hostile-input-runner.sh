@@ -6,8 +6,9 @@ SCRIPT_DIR=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 readonly SCRIPT_DIR
 REPO_ROOT=$(cd -P -- "$SCRIPT_DIR/../.." && pwd)
 readonly REPO_ROOT
-readonly MAX_INPUT_BYTES=$((512 * 1024 * 1024))
+readonly MAX_INPUT_BYTES=$((640 * 1024 * 1024))
 readonly MAX_OUTPUT_BYTES=$((64 * 1024 * 1024))
+readonly MAX_DECOMPRESSED_BYTES=$((640 * 1024 * 1024))
 readonly MEMORY_MAX_BYTES=$((4 * 1024 * 1024 * 1024))
 readonly WALL_SECONDS=45
 readonly CPU_SECONDS=60
@@ -88,14 +89,34 @@ tool_path=$(realpath -e -- "$tool_path")
 [ -f "$tool_path" ] && [ -x "$tool_path" ] || fail "tool is not executable: $tool_path"
 
 tool_name=${tool_path##*/}
+gzip_mode=false
+exiftool_mode=false
 case "$tool_path" in
     "$REPO_ROOT"/iccDEV/Build*/Tools/*/*|"$REPO_ROOT"/afl/iccDEV/Build*/Tools/*/*|"$REPO_ROOT"/afl/bin*/*|"$REPO_ROOT"/cfl/bin*/*|"$REPO_ROOT"/colorbleed_tools/*_unsafe) ;;
+    /usr/bin/gzip) gzip_mode=true ;;
+    /usr/bin/exiftool) exiftool_mode=true ;;
     *) fail "tool is outside the approved ICC executable roots: $tool_path" ;;
 esac
-case "$tool_name" in
-    iccDumpProfile|iccPawgReport|iccToXml|iccFromXml|iccToJson|iccFromJson|iccProfilePlot|iccApplyNamedCmm|iccApplyProfiles|iccApplySearch|iccApplyToLink|iccFromCube|iccV5DspObsToV4Dsp|iccTiffDump_unsafe|iccJpegDump_unsafe|iccToXml_unsafe|iccFromXml_unsafe|iccToJson_unsafe|iccFromJson_unsafe|icc_*_fuzzer) ;;
-    *) fail "tool is not on the hostile-input allowlist: $tool_name" ;;
-esac
+if $gzip_mode; then
+    ((${#input_paths[@]} == 1)) || fail "contained gzip mode requires exactly one input"
+    (($# == 4)) &&
+        [[ $1 == --decompress && $2 == --keep && $3 == --no-name && $4 == @INPUT0@ ]] ||
+        fail "contained gzip mode requires: --decompress --keep --no-name @INPUT0@"
+    file_size_limit=$MAX_DECOMPRESSED_BYTES
+elif $exiftool_mode; then
+    ((${#input_paths[@]} == 1)) || fail "contained ExifTool mode requires exactly one input"
+    (($# == 5)) &&
+        [[ $1 == -b && $2 == -ICC_Profile && $3 == -w! &&
+           $4 == %d/extracted.icc && $5 == @INPUT0@ ]] ||
+        fail "contained ExifTool mode requires: -b -ICC_Profile -w! %d/extracted.icc @INPUT0@"
+    file_size_limit=$MAX_OUTPUT_BYTES
+else
+    case "$tool_name" in
+        iccDumpProfile|iccPawgReport|iccToXml|iccFromXml|iccToJson|iccFromJson|iccRoundTrip|iccProfilePlot|iccApplyNamedCmm|iccApplyProfiles|iccApplySearch|iccApplyToLink|iccFromCube|iccV5DspObsToV4Dsp|iccPngDump|iccTiffDump|iccJpegDump|iccHeifDump|iccTiffDump_unsafe|iccJpegDump_unsafe|iccToXml_unsafe|iccFromXml_unsafe|iccToJson_unsafe|iccFromJson_unsafe|icc_*_fuzzer) ;;
+        *) fail "tool is not on the hostile-input allowlist: $tool_name" ;;
+    esac
+    file_size_limit=$MAX_OUTPUT_BYTES
+fi
 
 evidence_dir=$(mktemp -d /tmp/icc-hostile-evidence.XXXXXX)
 chmod 0770 "$evidence_dir"
@@ -116,12 +137,13 @@ for input_path in "${input_paths[@]}"; do
         *) fail "input is outside the repository and /tmp handoff roots: $resolved_input" ;;
     esac
     input_size=$(stat -Lc '%s' -- "$resolved_input")
-    ((input_size <= MAX_INPUT_BYTES)) || fail "input exceeds 512 MiB: $resolved_input"
+    ((input_size <= MAX_INPUT_BYTES)) || fail "input exceeds 640 MiB: $resolved_input"
 
     input_name=${resolved_input##*/}
     input_lower=${input_name,,}
     case "$input_lower" in
         *.icc|*.icm) input_suffix=.icc ;;
+        *.gz) input_suffix=.gz ;;
         *.tiff|*.tif) input_suffix=.tiff ;;
         *.jpeg|*.jpg) input_suffix=.jpeg ;;
         *.png) input_suffix=.png ;;
@@ -208,7 +230,7 @@ systemd-run --user \
     --property="StandardError=file:$stderr_file" \
     prlimit \
         --cpu="$CPU_SECONDS" \
-        --fsize="$MAX_OUTPUT_BYTES" \
+        --fsize="$file_size_limit" \
         --nofile=128 \
         --core=0 \
         -- \
@@ -257,6 +279,45 @@ case "$unit_result" in
         ;;
 esac
 
+if $gzip_mode && ((exit_code == 153)); then
+    signal_number=25
+    resource_limited=true
+fi
+
+decompressed_output_json=null
+if $gzip_mode && ((exit_code == 0)); then
+    decompressed_output=$evidence_dir/input-0
+    [ -f "$decompressed_output" ] && [ ! -L "$decompressed_output" ] ||
+        fail "contained gzip completed without a regular output file"
+    decompressed_size=$(stat -Lc '%s' -- "$decompressed_output")
+    ((decompressed_size <= MAX_DECOMPRESSED_BYTES)) ||
+        fail "contained gzip output exceeds 640 MiB"
+    decompressed_digest=$(sha256sum -- "$decompressed_output")
+    decompressed_digest=${decompressed_digest%% *}
+    decompressed_output_json=$(jq -cn \
+        --arg path "$decompressed_output" \
+        --arg sha256 "$decompressed_digest" \
+        --argjson bytes "$decompressed_size" \
+        '{path:$path,sha256:$sha256,bytes:$bytes}')
+fi
+
+extracted_profile_json=null
+if $exiftool_mode && ((exit_code == 0)) && [ -e "$evidence_dir/extracted.icc" ]; then
+    extracted_profile=$evidence_dir/extracted.icc
+    [ -f "$extracted_profile" ] && [ ! -L "$extracted_profile" ] ||
+        fail "contained ExifTool produced a non-regular extraction artifact"
+    extracted_size=$(stat -Lc '%s' -- "$extracted_profile")
+    ((extracted_size <= MAX_OUTPUT_BYTES)) ||
+        fail "contained ExifTool profile exceeds 64 MiB"
+    extracted_digest=$(sha256sum -- "$extracted_profile")
+    extracted_digest=${extracted_digest%% *}
+    extracted_profile_json=$(jq -cn \
+        --arg path "$extracted_profile" \
+        --arg sha256 "$extracted_digest" \
+        --argjson bytes "$extracted_size" \
+        '{path:$path,sha256:$sha256,bytes:$bytes}')
+fi
+
 cat -- "$stdout_file"
 cat -- "$stderr_file" >&2
 jq -cn \
@@ -272,6 +333,8 @@ jq -cn \
     --argjson timedOut "$timed_out" \
     --argjson resourceLimited "$resource_limited" \
     --argjson exitCode "$exit_code" \
-    '{schema:$schema,tool:$tool,workdir:$workdir,evidenceDir:$evidenceDir,inputs:$inputs,unitResult:$unitResult,rawExecCode:$rawExecCode,rawExecStatus:$rawExecStatus,signal:$signal,timedOut:$timedOut,resourceLimited:$resourceLimited,exitCode:$exitCode}' >&2
+    --argjson decompressedOutput "$decompressed_output_json" \
+    --argjson extractedProfile "$extracted_profile_json" \
+    '{schema:$schema,tool:$tool,workdir:$workdir,evidenceDir:$evidenceDir,inputs:$inputs,decompressedOutput:$decompressedOutput,extractedProfile:$extractedProfile,unitResult:$unitResult,rawExecCode:$rawExecCode,rawExecStatus:$rawExecStatus,signal:$signal,timedOut:$timedOut,resourceLimited:$resourceLimited,exitCode:$exitCode}' >&2
 
 exit "$exit_code"

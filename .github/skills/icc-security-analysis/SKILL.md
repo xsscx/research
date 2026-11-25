@@ -37,6 +37,20 @@ bare `timeout` or sanitizer is insufficient. If the exact binary, arguments,
 and working directory cannot run inside that boundary, stop before parsing and
 report the analysis as blocked; never fall back to direct host execution.
 
+For a gzip-wrapped carrier, use a separate contained decompression invocation
+before any parser. The launcher accepts only this fixed gzip argument shape,
+ignores the archive's stored name and timestamp, caps the output at 640 MiB,
+and reports the output path, size, and SHA-256 in `decompressedOutput`:
+
+```bash
+.github/scripts/icc-hostile-input-runner.sh --input carrier.tif.gz \
+  --workdir "$PWD" -- /usr/bin/gzip \
+  --decompress --keep --no-name @INPUT0@
+```
+
+Only hand `decompressedOutput.path` to a later contained parser when gzip exits
+zero. Never parse a partial output retained after a timeout, signal, or limit.
+
 Preserve the exact unpatched binary, arguments, working directory, child exit
 status, and bounded stdout/stderr. Keep required support trees read-only,
 present target-derived text only as fenced evidence, and disclose truncation.
@@ -69,15 +83,38 @@ conformance, and quality assessment. When using MCP or REST, follow the
 For profile-representation mutation, use ColorBleed:
 `colorbleed_tools/iccToXml_unsafe`, `colorbleed_tools/iccFromXml_unsafe`,
 `colorbleed_tools/iccToJson_unsafe`, and `colorbleed_tools/iccFromJson_unsafe`.
-For TIFF containers, run `colorbleed_tools/iccTiffDump_unsafe --evidence-json`
-first so the structured TIFF evidence, sandbox status, and byte-exact embedded
-ICC artifact are preserved even when iccDEV parsing or validation fails. Keep
-stderr separate and validate the evidence with `jq`; do not scrape the verbose
-directory dump.
+For TIFF containers, run
+`colorbleed_tools/iccTiffDump_unsafe --evidence-json --qa-flags` first so the
+bounded main-IFD/SubIFD graph, per-directory geometry and provenance, sandbox
+status, and byte-exact embedded ICC artifact are preserved even when iccDEV
+parsing or validation fails. Keep stderr separate and validate the evidence
+with `jq`; do not scrape the verbose directory dump. Require
+`tiff.graphComplete=true` before claiming that the complete bounded graph was
+inspected.
 For JPEG containers, run `colorbleed_tools/iccJpegDump_unsafe --forensic`
 first. Strict ICC APP2 sequence metadata produces exit 0; malformed metadata
 that can be recovered byte-exactly in physical marker order produces exit 10.
 Retain the recovered artifact and report the malformed chunk metadata.
+For PNG, use native `iccPngDump` to preserve the decompressed iCCP bytes before
+profile validation. For HEIF, HEIC, or AVIF, use native `iccHeifDump` with a
+fresh scratch output directory; it preserves every ICC `colr` association,
+including profiles attached to non-top-level items. Native `iccTiffDump` and
+`iccJpegDump` are also admitted for cross-checking the ColorBleed extraction.
+When a TIFF-family/vendor RAW file cannot be opened by libtiff, or an
+independent metadata implementation is useful, use the launcher's fixed
+ExifTool extraction as a fallback cross-check. It has one input and one fixed
+scratch artifact, and cannot select arbitrary tags or paths:
+
+```bash
+.github/scripts/icc-hostile-input-runner.sh --input carrier.raw \
+  --workdir "$PWD" -- /usr/bin/exiftool \
+  -b -ICC_Profile -w! %d/extracted.icc @INPUT0@
+```
+
+An absent `extractedProfile` means this cross-check found no extractable ICC
+profile; it does not convert DNG colour matrices or vendor metadata into ICC.
+If it extracts bytes, pass `extractedProfile.path` to iccDEV in a new contained
+invocation.
 Use `colorbleed_tools/qa-roundtrip-colorbleed.sh` for the full ICC -> XML/JSON
 -> ICC -> XML converter and TIFF extraction sweep. Do not use `-sort` with `iccToJson_unsafe`
 during ColorBleed QA until that wrapper path is sanitizer-clean.
@@ -108,14 +145,24 @@ iccDEV/Build/Tools/IccDumpProfile/iccDumpProfile <profile.icc>
 iccDEV/Build/Tools/IccPawgReport/iccPawgReport --json <profile.icc>
 
 # Sandboxed TIFF inspection and byte-exact ICC extraction
-colorbleed_tools/iccTiffDump_unsafe --evidence-json <input.tif> /tmp/embedded.icc
+colorbleed_tools/iccTiffDump_unsafe --evidence-json --qa-flags \
+  <input.tif> /tmp/embedded.icc
 
 # Sandboxed JPEG APP2 inspection and byte-exact ICC extraction
 colorbleed_tools/iccJpegDump_unsafe --forensic <input.jpg> /tmp/embedded.icc
 
+# Native PNG iCCP extraction
+iccDEV/Build/Tools/IccPngDump/iccPngDump <input.png> /tmp/embedded.icc
+
+# Native HEIF/HEIC/AVIF extraction into an existing empty scratch directory
+iccDEV/Build/Tools/IccHeifDump/iccHeifDump <input.heic> /tmp/heif-profiles
+
 # XML/JSON representation checks
 iccDEV/Build/Tools/IccToXml/IccToXml <profile.icc> /tmp/profile.xml
 iccDEV/Build/Tools/IccToJson/IccToJson <profile.icc> /tmp/profile.json
+
+# Round-trip transform evaluation
+iccDEV/Build/Tools/IccRoundTrip/iccRoundTrip <profile.icc> 1 0
 
 # Round-trip through XML
 iccDEV/Build/Tools/IccFromXml/IccFromXml /tmp/profile.xml /tmp/roundtrip.icc

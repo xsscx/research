@@ -2,12 +2,14 @@
  *  @file IccTiffDump_unsafe.cpp
  *  @brief Sandboxed unsafe TIFF reader and embedded ICC profile extractor
  *
- *  Dumps TIFF directories, copies the first embedded ICC profile byte-for-byte,
- *  and then exercises the vanilla iccDEV parser for diagnostic output.
+ *  Inventories the bounded main-IFD/SubIFD graph, copies the first embedded ICC
+ *  profile byte-for-byte, and then exercises the vanilla iccDEV parser.
  */
 
+#include <algorithm>
 #include <cerrno>
 #include <climits>
+#include <cmath>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
@@ -31,6 +33,7 @@
 static constexpr int kExitUsage = 64;
 static constexpr int kExitNoInput = 66;
 static constexpr unsigned int kMaxDirectories = 256;
+static constexpr unsigned int kMaxSubIfdDepth = 16;
 static constexpr uint32_t kMaxEmbeddedProfileBytes = 512U * 1024U * 1024U;
 static constexpr unsigned int kMaxLibTiffMessages = 20;
 
@@ -40,8 +43,46 @@ enum class OutputMode {
     EvidenceJson,
 };
 
+struct TiffDirectoryEvidence {
+    unsigned int ordinal;
+    unsigned int parent_directory;
+    unsigned int depth;
+    unsigned int main_index;
+    uint64_t offset;
+    uint64_t pixel_count;
+    uint64_t block_count;
+    uint32_t width;
+    uint32_t height;
+    uint32_t tile_width;
+    uint32_t tile_height;
+    uint32_t rows_per_strip;
+    uint32_t icc_bytes;
+    unsigned int subifd_references;
+    uint16_t bits_per_sample;
+    uint16_t samples_per_pixel;
+    uint16_t compression;
+    uint16_t photometric;
+    uint16_t planar_config;
+    uint16_t sample_format;
+    uint16_t orientation;
+    uint16_t resolution_unit;
+    float x_resolution;
+    float y_resolution;
+    bool is_subifd;
+    bool is_tiled;
+    bool codec_available;
+    bool has_icc;
+    bool icc_too_large;
+    char icc_sha256[SHA256_DIGEST_LENGTH * 2 + 1];
+};
+
 struct TiffEvidence {
     unsigned int directories_read;
+    unsigned int main_directories;
+    unsigned int subifd_directories;
+    unsigned int subifd_references;
+    unsigned int duplicate_offset_references;
+    unsigned int cycle_references;
     unsigned int profile_directories;
     unsigned int selected_directory;
     unsigned int libtiff_warnings;
@@ -52,10 +93,24 @@ struct TiffEvidence {
     bool icc_opened;
     bool tags_loaded;
     bool profile_too_large;
+    bool big_tiff;
+    bool big_endian;
+    bool main_chain_complete;
+    bool subifd_traversal_complete;
+    bool graph_complete;
+    bool directory_limit_reached;
+    bool depth_limit_reached;
     uint64_t temporary_device;
     uint64_t temporary_inode;
     char sha256[SHA256_DIGEST_LENGTH * 2 + 1];
     char temporary_path[PATH_MAX];
+    TiffDirectoryEvidence directories[kMaxDirectories];
+};
+
+struct PendingSubIfd {
+    uint64_t offset;
+    unsigned int parent_directory;
+    unsigned int depth;
 };
 
 static TiffEvidence *g_tiff_evidence = nullptr;
@@ -98,12 +153,23 @@ static void PrintUsage()
 {
     printf("iccTiffDump_unsafe built with IccProfLib Version " ICCPROFLIBVER
            " and %s\n", TIFFGetVersion());
-    printf("Usage: iccTiffDump_unsafe [--verbose|--summary|--evidence-json] "
+    printf("Usage: iccTiffDump_unsafe [--verbose|--summary|--evidence-json] [--qa-flags] "
            "input.tif [embedded.icc]\n");
     printf("  --verbose       Full escaped TIFF directory and ICC tag dump (default).\n");
     printf("  --summary       Compact human-readable phase and result output.\n");
     printf("  --evidence-json Emit one JSON evidence object on stdout.\n");
+    printf("  --qa-flags      Add image-decoding and traversal QA flags to JSON evidence.\n");
     printf("  Optional extraction atomically preserves the original embedded ICC bytes.\n");
+}
+
+static const char *DirectoryKindName(const TiffDirectoryEvidence& directory)
+{
+    return directory.is_subifd ? "sub-ifd" : "main-ifd";
+}
+
+static const char *LayoutName(const TiffDirectoryEvidence& directory)
+{
+    return directory.is_tiled ? "tiled" : "stripped";
 }
 
 static std::string JsonEscape(const char *text)
@@ -204,36 +270,34 @@ static void TiffWarningHandler(const char *module, const char *format, va_list a
     TiffMessage(false, module, format, args);
 }
 
-static void PrintEscapedTiffDirectory(TIFF *tiff)
+static void PrintEscapedTiffDirectory(TIFF *tiff,
+                                      const TiffDirectoryEvidence& directory)
 {
-    uint32_t width = 0;
-    uint32_t height = 0;
-    uint32_t rows_per_strip = 0;
-    uint16_t bits_per_sample = 0;
-    uint16_t compression = 0;
-    uint16_t photometric = 0;
-    uint16_t samples_per_pixel = 0;
-    uint16_t planar = 0;
     char *description = nullptr;
 
-    TIFFGetField(tiff, TIFFTAG_IMAGEWIDTH, &width);
-    TIFFGetField(tiff, TIFFTAG_IMAGELENGTH, &height);
-    TIFFGetFieldDefaulted(tiff, TIFFTAG_BITSPERSAMPLE, &bits_per_sample);
-    TIFFGetFieldDefaulted(tiff, TIFFTAG_COMPRESSION, &compression);
-    TIFFGetFieldDefaulted(tiff, TIFFTAG_PHOTOMETRIC, &photometric);
-    TIFFGetFieldDefaulted(tiff, TIFFTAG_SAMPLESPERPIXEL, &samples_per_pixel);
-    TIFFGetFieldDefaulted(tiff, TIFFTAG_ROWSPERSTRIP, &rows_per_strip);
-    TIFFGetFieldDefaulted(tiff, TIFFTAG_PLANARCONFIG, &planar);
-
-    printf("TIFF Directory at offset 0x%llx\n",
-           static_cast<unsigned long long>(TIFFCurrentDirOffset(tiff)));
-    printf("  Image Width: %u Image Length: %u\n", width, height);
-    printf("  Bits/Sample: %u\n", bits_per_sample);
-    printf("  Compression: %u\n", compression);
-    printf("  Photometric: %u\n", photometric);
-    printf("  Samples/Pixel: %u\n", samples_per_pixel);
-    printf("  Rows/Strip: %u\n", rows_per_strip);
-    printf("  Planar Configuration: %u\n", planar);
+    printf("TIFF %s at offset 0x%llx depth=%u\n",
+           DirectoryKindName(directory),
+           static_cast<unsigned long long>(directory.offset), directory.depth);
+    printf("  Image Width: %u Image Length: %u Pixels: %llu\n",
+           directory.width, directory.height,
+           static_cast<unsigned long long>(directory.pixel_count));
+    printf("  Layout: %s Blocks: %llu\n", LayoutName(directory),
+           static_cast<unsigned long long>(directory.block_count));
+    if (directory.is_tiled) {
+        printf("  Tile Width: %u Tile Length: %u\n",
+               directory.tile_width, directory.tile_height);
+    } else {
+        printf("  Rows/Strip: %u\n", directory.rows_per_strip);
+    }
+    printf("  Bits/Sample: %u\n", directory.bits_per_sample);
+    printf("  Compression: %u (codec %s)\n", directory.compression,
+           directory.codec_available ? "available" : "unavailable");
+    printf("  Photometric: %u\n", directory.photometric);
+    printf("  Samples/Pixel: %u\n", directory.samples_per_pixel);
+    printf("  Planar Configuration: %u\n", directory.planar_config);
+    printf("  Sample Format: %u Orientation: %u\n",
+           directory.sample_format, directory.orientation);
+    printf("  SubIFD References: %u\n", directory.subifd_references);
     if (TIFFGetField(tiff, TIFFTAG_IMAGEDESCRIPTION, &description) == 1 && description) {
         printf("  ImageDescription: %s\n", icSanitizeConsoleText(description).c_str());
     }
@@ -421,6 +485,189 @@ static int DumpIccProfile(const std::vector<icUInt8Number>& profile_data,
     return status > icValidateWarning ? 6 : 0;
 }
 
+static bool OffsetVisited(const TiffEvidence& evidence, uint64_t offset)
+{
+    for (unsigned int i = 0; i < evidence.directories_read; i++) {
+        if (evidence.directories[i].offset == offset) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool OffsetQueued(const std::vector<PendingSubIfd>& pending, uint64_t offset)
+{
+    return std::any_of(pending.begin(), pending.end(), [offset](const PendingSubIfd& item) {
+        return item.offset == offset;
+    });
+}
+
+static bool OffsetIsAncestor(const TiffEvidence& evidence, unsigned int parent,
+                             uint64_t offset)
+{
+    while (parent != UINT_MAX && parent < evidence.directories_read) {
+        const TiffDirectoryEvidence& directory = evidence.directories[parent];
+        if (directory.offset == offset) {
+            return true;
+        }
+        parent = directory.parent_directory;
+    }
+    return false;
+}
+
+static void QueueSubIfds(const TiffDirectoryEvidence& directory,
+                         const toff_t *offsets,
+                         std::vector<PendingSubIfd>& pending,
+                         TiffEvidence *evidence)
+{
+    if (!offsets || !directory.subifd_references) {
+        return;
+    }
+    if (directory.depth >= kMaxSubIfdDepth) {
+        evidence->depth_limit_reached = true;
+        evidence->subifd_traversal_complete = false;
+        return;
+    }
+
+    for (unsigned int i = 0; i < directory.subifd_references; i++) {
+        uint64_t offset = static_cast<uint64_t>(offsets[i]);
+        if (!offset) {
+            evidence->subifd_traversal_complete = false;
+            continue;
+        }
+        if (OffsetIsAncestor(*evidence, directory.ordinal, offset)) {
+            evidence->cycle_references++;
+            continue;
+        }
+        if (OffsetVisited(*evidence, offset) || OffsetQueued(pending, offset)) {
+            evidence->duplicate_offset_references++;
+            continue;
+        }
+        if (pending.size() == kMaxDirectories) {
+            evidence->directory_limit_reached = true;
+            evidence->subifd_traversal_complete = false;
+            continue;
+        }
+        pending.push_back({offset, directory.ordinal, directory.depth + 1});
+    }
+}
+
+static int InspectCurrentDirectory(TIFF *tiff, bool is_subifd,
+                                   unsigned int parent_directory,
+                                   unsigned int depth, unsigned int main_index,
+                                   OutputMode mode,
+                                   std::vector<PendingSubIfd>& pending,
+                                   std::vector<icUInt8Number>& first_profile,
+                                   TiffEvidence *evidence)
+{
+    if (evidence->directories_read == kMaxDirectories) {
+        evidence->directory_limit_reached = true;
+        return 8;
+    }
+
+    unsigned int ordinal = evidence->directories_read;
+    TiffDirectoryEvidence& directory = evidence->directories[ordinal];
+    memset(&directory, 0, sizeof(directory));
+    directory.ordinal = ordinal;
+    directory.parent_directory = parent_directory;
+    directory.depth = depth;
+    directory.main_index = main_index;
+    directory.offset = static_cast<uint64_t>(TIFFCurrentDirOffset(tiff));
+    directory.is_subifd = is_subifd;
+
+    TIFFGetField(tiff, TIFFTAG_IMAGEWIDTH, &directory.width);
+    TIFFGetField(tiff, TIFFTAG_IMAGELENGTH, &directory.height);
+    TIFFGetFieldDefaulted(tiff, TIFFTAG_BITSPERSAMPLE, &directory.bits_per_sample);
+    TIFFGetFieldDefaulted(tiff, TIFFTAG_SAMPLESPERPIXEL, &directory.samples_per_pixel);
+    TIFFGetFieldDefaulted(tiff, TIFFTAG_COMPRESSION, &directory.compression);
+    TIFFGetFieldDefaulted(tiff, TIFFTAG_PHOTOMETRIC, &directory.photometric);
+    TIFFGetFieldDefaulted(tiff, TIFFTAG_PLANARCONFIG, &directory.planar_config);
+    TIFFGetFieldDefaulted(tiff, TIFFTAG_SAMPLEFORMAT, &directory.sample_format);
+    TIFFGetFieldDefaulted(tiff, TIFFTAG_ORIENTATION, &directory.orientation);
+    TIFFGetFieldDefaulted(tiff, TIFFTAG_RESOLUTIONUNIT, &directory.resolution_unit);
+    TIFFGetField(tiff, TIFFTAG_XRESOLUTION, &directory.x_resolution);
+    TIFFGetField(tiff, TIFFTAG_YRESOLUTION, &directory.y_resolution);
+    directory.pixel_count = static_cast<uint64_t>(directory.width) * directory.height;
+    directory.is_tiled = TIFFIsTiled(tiff) != 0;
+    if (directory.is_tiled) {
+        TIFFGetField(tiff, TIFFTAG_TILEWIDTH, &directory.tile_width);
+        TIFFGetField(tiff, TIFFTAG_TILELENGTH, &directory.tile_height);
+        directory.block_count = static_cast<uint64_t>(TIFFNumberOfTiles(tiff));
+    } else {
+        TIFFGetFieldDefaulted(tiff, TIFFTAG_ROWSPERSTRIP, &directory.rows_per_strip);
+        directory.block_count = static_cast<uint64_t>(TIFFNumberOfStrips(tiff));
+    }
+    directory.codec_available = TIFFIsCODECConfigured(directory.compression) != 0;
+
+    uint16_t subifd_count = 0;
+    toff_t *subifd_offsets = nullptr;
+    if (TIFFGetField(tiff, TIFFTAG_SUBIFD, &subifd_count, &subifd_offsets) == 1 &&
+        subifd_offsets) {
+        directory.subifd_references = subifd_count;
+        evidence->subifd_references += subifd_count;
+    }
+
+    uint32_t profile_size = 0;
+    void *profile_bytes = nullptr;
+    bool selected_too_large = false;
+    if (TIFFGetField(tiff, TIFFTAG_ICCPROFILE, &profile_size, &profile_bytes) == 1 &&
+        profile_bytes && profile_size > 0) {
+        directory.has_icc = true;
+        directory.icc_bytes = profile_size;
+        directory.icc_too_large = profile_size > EmbeddedProfileLimit();
+        evidence->profile_directories++;
+        const icUInt8Number *begin = static_cast<const icUInt8Number *>(profile_bytes);
+        if (!directory.icc_too_large) {
+            std::string digest = Sha256Hex(begin, profile_size);
+            snprintf(directory.icc_sha256, sizeof(directory.icc_sha256), "%s",
+                     digest.c_str());
+        }
+        if (first_profile.empty() && evidence->selected_directory == UINT_MAX) {
+            evidence->selected_directory = ordinal;
+            evidence->embedded_bytes = profile_size;
+            if (directory.icc_sha256[0]) {
+                snprintf(evidence->sha256, sizeof(evidence->sha256), "%s",
+                         directory.icc_sha256);
+            }
+            if (directory.icc_too_large) {
+                evidence->profile_too_large = true;
+                selected_too_large = true;
+            } else {
+                first_profile.assign(begin, begin + profile_size);
+            }
+        }
+    }
+
+    evidence->directories_read++;
+    if (is_subifd) {
+        evidence->subifd_directories++;
+    } else {
+        evidence->main_directories++;
+    }
+
+    if (mode == OutputMode::Verbose) {
+        printf("\n[TIFF] Directory %u (%s)\n", ordinal, DirectoryKindName(directory));
+        PrintEscapedTiffDirectory(tiff, directory);
+        if (directory.has_icc) {
+            printf("[TIFF] Directory %u ICC profile: %u bytes sha256=%s%s\n",
+                   ordinal, directory.icc_bytes,
+                   directory.icc_sha256[0] ? directory.icc_sha256 : "not-computed",
+                   directory.icc_too_large ? " (over limit)" : "");
+        } else {
+            printf("[TIFF] Directory %u ICC profile: none\n", ordinal);
+        }
+    }
+
+    QueueSubIfds(directory, subifd_offsets, pending, evidence);
+    if (selected_too_large) {
+        fprintf(stderr,
+                "[ColorBleed] ERROR: embedded ICC profile exceeds %u-byte limit\n",
+                EmbeddedProfileLimit());
+        return 9;
+    }
+    return 0;
+}
+
 static int DumpTiff(const char *src_path, const char *dst_path,
                     OutputMode mode, TiffEvidence *evidence)
 {
@@ -435,72 +682,95 @@ static int DumpTiff(const char *src_path, const char *dst_path,
         return 2;
     }
 
+    evidence->big_tiff = TIFFIsBigTIFF(tiff) != 0;
+    evidence->big_endian = TIFFIsBigEndian(tiff) != 0;
+    evidence->subifd_traversal_complete = true;
+    std::vector<PendingSubIfd> pending;
+    pending.reserve(kMaxDirectories);
     std::vector<icUInt8Number> first_profile;
-    unsigned int directory = 0;
+    unsigned int main_index = 0;
 
     for (;;) {
-        if (mode == OutputMode::Verbose) {
-            printf("\n[TIFF] Directory %u\n", directory);
-            PrintEscapedTiffDirectory(tiff);
+        uint64_t offset = static_cast<uint64_t>(TIFFCurrentDirOffset(tiff));
+        if (OffsetVisited(*evidence, offset)) {
+            evidence->cycle_references++;
+            TIFFClose(tiff);
+            fprintf(stderr, "[ColorBleed] ERROR: cycle in main TIFF directory chain\n");
+            return 8;
         }
-
-        uint32_t profile_size = 0;
-        void *profile_bytes = nullptr;
-        if (TIFFGetField(tiff, TIFFTAG_ICCPROFILE, &profile_size, &profile_bytes) == 1 &&
-            profile_bytes && profile_size > 0) {
-            evidence->profile_directories++;
-            const icUInt8Number *begin = static_cast<const icUInt8Number *>(profile_bytes);
-            std::string digest = Sha256Hex(begin, profile_size);
-            if (mode == OutputMode::Verbose) {
-                printf("[TIFF] Directory %u ICC profile: %u bytes sha256=%s\n",
-                       directory, profile_size, digest.c_str());
-            }
-            if (first_profile.empty()) {
-                evidence->selected_directory = directory;
-                evidence->embedded_bytes = profile_size;
-                snprintf(evidence->sha256, sizeof(evidence->sha256), "%s", digest.c_str());
-                uint32_t profile_limit = EmbeddedProfileLimit();
-                if (profile_size > profile_limit) {
-                    evidence->profile_too_large = true;
-                    TIFFClose(tiff);
-                    fprintf(stderr,
-                            "[ColorBleed] ERROR: embedded ICC profile exceeds %u-byte limit\n",
-                            profile_limit);
-                    return 9;
-                }
-                first_profile.assign(begin, begin + profile_size);
-            }
-        } else if (mode == OutputMode::Verbose) {
-            printf("[TIFF] Directory %u ICC profile: none\n", directory);
-        }
-
-        directory++;
-        evidence->directories_read = directory;
-        if (directory == kMaxDirectories) {
-            if (!TIFFLastDirectory(tiff)) {
-                fprintf(stderr, "[ColorBleed] WARNING: TIFF directory cap reached (%u)\n",
-                        kMaxDirectories);
-            }
-            break;
+        int inspect_status = InspectCurrentDirectory(
+            tiff, false, UINT_MAX, 0, main_index, mode, pending, first_profile, evidence);
+        if (inspect_status) {
+            TIFFClose(tiff);
+            return inspect_status;
         }
         if (TIFFLastDirectory(tiff)) {
+            evidence->main_chain_complete = true;
             break;
+        }
+        if (evidence->directories_read == kMaxDirectories) {
+            evidence->directory_limit_reached = true;
+            TIFFClose(tiff);
+            fprintf(stderr, "[ColorBleed] ERROR: TIFF directory cap reached (%u)\n",
+                    kMaxDirectories);
+            return 8;
         }
 
         unsigned int errors_before = evidence->libtiff_errors;
         if (TIFFReadDirectory(tiff) != 1) {
             TIFFClose(tiff);
-            fprintf(stderr, "[ColorBleed] ERROR: failed to read TIFF directory %u%s\n",
-                    directory, evidence->libtiff_errors > errors_before
-                                   ? " after a libtiff error" : "");
+            fprintf(stderr, "[ColorBleed] ERROR: failed to read main TIFF directory %u%s\n",
+                    main_index + 1, evidence->libtiff_errors > errors_before
+                                        ? " after a libtiff error" : "");
             return 8;
+        }
+        main_index++;
+    }
+
+    for (size_t i = 0; i < pending.size(); i++) {
+        PendingSubIfd item = pending[i];
+        if (OffsetVisited(*evidence, item.offset)) {
+            evidence->duplicate_offset_references++;
+            continue;
+        }
+        if (evidence->directories_read == kMaxDirectories) {
+            evidence->directory_limit_reached = true;
+            evidence->subifd_traversal_complete = false;
+            break;
+        }
+        unsigned int errors_before = evidence->libtiff_errors;
+        if (TIFFSetSubDirectory(tiff, static_cast<toff_t>(item.offset)) != 1) {
+            evidence->subifd_traversal_complete = false;
+            TIFFClose(tiff);
+            fprintf(stderr, "[ColorBleed] ERROR: failed to read SubIFD at offset %llu%s\n",
+                    static_cast<unsigned long long>(item.offset),
+                    evidence->libtiff_errors > errors_before
+                        ? " after a libtiff error" : "");
+            return 8;
+        }
+        int inspect_status = InspectCurrentDirectory(
+            tiff, true, item.parent_directory, item.depth, UINT_MAX, mode,
+            pending, first_profile, evidence);
+        if (inspect_status) {
+            TIFFClose(tiff);
+            return inspect_status;
         }
     }
 
+    if (!evidence->subifd_traversal_complete || evidence->directory_limit_reached ||
+        evidence->depth_limit_reached) {
+        TIFFClose(tiff);
+        fprintf(stderr, "[ColorBleed] ERROR: incomplete bounded TIFF directory graph\n");
+        return 8;
+    }
+    evidence->graph_complete = evidence->main_chain_complete;
     TIFFClose(tiff);
+
     if (mode == OutputMode::Verbose) {
-        printf("\n[TIFF] Directories read: %u; directories with ICC: %u\n",
-               evidence->directories_read, evidence->profile_directories);
+        printf("\n[TIFF] Directories read: %u (main=%u SubIFD=%u); "
+               "directories with ICC: %u\n",
+               evidence->directories_read, evidence->main_directories,
+               evidence->subifd_directories, evidence->profile_directories);
     }
 
     if (first_profile.empty()) {
@@ -546,10 +816,13 @@ static void PrintSummary(const SandboxResult& result, const TiffEvidence& eviden
         ? ValidationName(static_cast<icValidateStatus>(evidence.validation_status)) : "not-run";
     std::string selected = evidence.selected_directory == UINT_MAX
         ? "none" : std::to_string(evidence.selected_directory);
-    printf("[ColorBleed] RESULT outcome=%s exit=%d directories=%u icc_directories=%u "
+    printf("[ColorBleed] RESULT outcome=%s exit=%d directories=%u main_ifds=%u "
+           "sub_ifds=%u sub_ifd_refs=%u graph_complete=%s icc_directories=%u "
            "selected=%s bytes=%u sha256=%s extracted=%s opened=%s tags_loaded=%s "
            "validation=%s libtiff_warnings=%u libtiff_errors=%u\n",
            OutcomeName(result), result.exit_code, evidence.directories_read,
+           evidence.main_directories, evidence.subifd_directories,
+           evidence.subifd_references, evidence.graph_complete ? "yes" : "no",
            evidence.profile_directories, selected.c_str(), evidence.embedded_bytes,
            evidence.sha256[0] ? evidence.sha256 : "none",
            evidence.extraction_complete ? "yes" : "no",
@@ -557,8 +830,18 @@ static void PrintSummary(const SandboxResult& result, const TiffEvidence& eviden
            validation, evidence.libtiff_warnings, evidence.libtiff_errors);
 }
 
+static void PrintJsonFloat(float value)
+{
+    if (std::isfinite(value)) {
+        printf("%.9g", static_cast<double>(value));
+    } else {
+        printf("null");
+    }
+}
+
 static void PrintEvidenceJson(const char *src_path, const char *dst_path,
-                              const SandboxResult& result, const TiffEvidence& evidence)
+                              const SandboxResult& result, const TiffEvidence& evidence,
+                              bool qa_flags)
 {
     printf("{");
     printf("\"schema\":\"colorbleed-tiff-evidence/v1\",");
@@ -572,15 +855,81 @@ static void PrintEvidenceJson(const char *src_path, const char *dst_path,
     printf("\"mode\":\"%s\",", ModeName(OutputMode::EvidenceJson));
     printf("\"outcome\":\"%s\",", OutcomeName(result));
     printf("\"tiff\":{");
-    printf("\"directoriesRead\":%u,\"iccDirectories\":%u,",
-           evidence.directories_read, evidence.profile_directories);
+    printf("\"directoriesRead\":%u,\"mainDirectories\":%u,"
+           "\"subIfdDirectories\":%u,\"subIfdReferences\":%u,"
+           "\"duplicateOffsetReferences\":%u,\"cycleReferences\":%u,"
+           "\"iccDirectories\":%u,",
+           evidence.directories_read, evidence.main_directories,
+           evidence.subifd_directories, evidence.subifd_references,
+           evidence.duplicate_offset_references, evidence.cycle_references,
+           evidence.profile_directories);
     if (evidence.selected_directory == UINT_MAX) {
-        printf("\"selectedDirectory\":null,");
+        printf("\"selectedDirectory\":null,\"selectedDirectoryKind\":null,");
     } else {
-        printf("\"selectedDirectory\":%u,", evidence.selected_directory);
+        printf("\"selectedDirectory\":%u,\"selectedDirectoryKind\":\"%s\",",
+               evidence.selected_directory,
+               DirectoryKindName(evidence.directories[evidence.selected_directory]));
     }
-    printf("\"warnings\":%u,\"errors\":%u},",
+    printf("\"bigTiff\":%s,\"bigEndian\":%s,"
+           "\"mainChainComplete\":%s,\"subIfdTraversalComplete\":%s,"
+           "\"graphComplete\":%s,\"directoryLimitReached\":%s,"
+           "\"depthLimitReached\":%s,\"directoryLimit\":%u,"
+           "\"subIfdDepthLimit\":%u,\"warnings\":%u,\"errors\":%u,",
+           evidence.big_tiff ? "true" : "false",
+           evidence.big_endian ? "true" : "false",
+           evidence.main_chain_complete ? "true" : "false",
+           evidence.subifd_traversal_complete ? "true" : "false",
+           evidence.graph_complete ? "true" : "false",
+           evidence.directory_limit_reached ? "true" : "false",
+           evidence.depth_limit_reached ? "true" : "false",
+           kMaxDirectories, kMaxSubIfdDepth,
            evidence.libtiff_warnings, evidence.libtiff_errors);
+    printf("\"directories\":[");
+    for (unsigned int i = 0; i < evidence.directories_read; i++) {
+        const TiffDirectoryEvidence& directory = evidence.directories[i];
+        printf("%s{\"directory\":%u,\"kind\":\"%s\",\"offset\":%llu,",
+               i ? "," : "", directory.ordinal, DirectoryKindName(directory),
+               static_cast<unsigned long long>(directory.offset));
+        if (directory.parent_directory == UINT_MAX) {
+            printf("\"parentDirectory\":null,");
+        } else {
+            printf("\"parentDirectory\":%u,", directory.parent_directory);
+        }
+        if (directory.main_index == UINT_MAX) {
+            printf("\"mainIndex\":null,");
+        } else {
+            printf("\"mainIndex\":%u,", directory.main_index);
+        }
+        printf("\"depth\":%u,\"width\":%u,\"height\":%u,\"pixelCount\":%llu,"
+               "\"layout\":\"%s\",\"tiled\":%s,\"tileWidth\":%u,"
+               "\"tileHeight\":%u,\"rowsPerStrip\":%u,\"blockCount\":%llu,"
+               "\"bitsPerSample\":%u,\"samplesPerPixel\":%u,"
+               "\"compression\":%u,\"codecAvailable\":%s,"
+               "\"photometric\":%u,\"planar\":%u,\"sampleFormat\":%u,"
+               "\"orientation\":%u,\"resolutionUnit\":%u,",
+               directory.depth, directory.width, directory.height,
+               static_cast<unsigned long long>(directory.pixel_count),
+               LayoutName(directory), directory.is_tiled ? "true" : "false",
+               directory.tile_width, directory.tile_height, directory.rows_per_strip,
+               static_cast<unsigned long long>(directory.block_count),
+               directory.bits_per_sample, directory.samples_per_pixel,
+               directory.compression, directory.codec_available ? "true" : "false",
+               directory.photometric, directory.planar_config, directory.sample_format,
+               directory.orientation, directory.resolution_unit);
+        printf("\"xResolution\":");
+        PrintJsonFloat(directory.x_resolution);
+        printf(",\"yResolution\":");
+        PrintJsonFloat(directory.y_resolution);
+        printf(",\"subIfdReferences\":%u,\"icc\":{\"bytes\":%u,",
+               directory.subifd_references, directory.icc_bytes);
+        if (directory.icc_sha256[0]) {
+            printf("\"sha256\":\"%s\",", directory.icc_sha256);
+        } else {
+            printf("\"sha256\":null,");
+        }
+        printf("\"tooLarge\":%s}}", directory.icc_too_large ? "true" : "false");
+    }
+    printf("]},");
     printf("\"icc\":{");
     printf("\"bytes\":%u,", evidence.embedded_bytes);
     if (evidence.sha256[0]) {
@@ -599,6 +948,24 @@ static void PrintEvidenceJson(const char *src_path, const char *dst_path,
         printf("\"validation\":null,");
     }
     printf("\"tooLarge\":%s},", evidence.profile_too_large ? "true" : "false");
+    if (qa_flags) {
+        printf("\"qaFlags\":{");
+        printf("\"imageMetadataOnly\":true,\"decodedPixels\":0,\"decodedBytes\":0,"
+               "\"extractionPreservesSourceBytes\":true,"
+               "\"byteExactExtraction\":%s,\"artifactPublished\":%s,"
+               "\"geometryReported\":true,\"directoryGraphComplete\":%s,"
+               "\"mainChainComplete\":%s,\"subIfdTraversalComplete\":%s,"
+               "\"directoryLimitReached\":%s,\"depthLimitReached\":%s,"
+               "\"cycleReferencesObserved\":%s},",
+               evidence.extraction_complete ? "true" : "false",
+               evidence.extraction_complete ? "true" : "false",
+               evidence.graph_complete ? "true" : "false",
+               evidence.main_chain_complete ? "true" : "false",
+               evidence.subifd_traversal_complete ? "true" : "false",
+               evidence.directory_limit_reached ? "true" : "false",
+               evidence.depth_limit_reached ? "true" : "false",
+               evidence.cycle_references ? "true" : "false");
+    }
     printf("\"sandbox\":{");
     printf("\"exitCode\":%d,\"signal\":%d,\"timedOut\":%s,",
            result.exit_code, result.signal_num, result.timed_out ? "true" : "false");
@@ -609,39 +976,71 @@ static void PrintEvidenceJson(const char *src_path, const char *dst_path,
 }
 
 static void PrintPreflightEvidenceJson(const char *src_path, const char *dst_path,
-                                       int exit_code)
+                                       int exit_code, bool qa_flags)
 {
     TiffEvidence evidence = {};
     evidence.selected_directory = UINT_MAX;
     evidence.validation_status = -1;
     SandboxResult result = {};
     result.exit_code = exit_code;
-    PrintEvidenceJson(src_path ? src_path : "", dst_path, result, evidence);
+    PrintEvidenceJson(src_path ? src_path : "", dst_path, result, evidence, qa_flags);
 }
 
 int main(int argc, char *argv[])
 {
     setvbuf(stdout, nullptr, _IONBF, 0);
 
-    OutputMode mode = OutputMode::Verbose;
-    int arg_index = 1;
-    if (argc > 1 && !strcmp(argv[1], "--verbose")) {
-        mode = OutputMode::Verbose;
-        arg_index++;
-    } else if (argc > 1 && !strcmp(argv[1], "--summary")) {
-        mode = OutputMode::Summary;
-        arg_index++;
-    } else if (argc > 1 && !strcmp(argv[1], "--evidence-json")) {
-        mode = OutputMode::EvidenceJson;
-        arg_index++;
-    }
-
     if (argc == 2 && IsHelpFlag(argv[1])) {
         PrintUsage();
         return 0;
     }
+
+    OutputMode mode = OutputMode::Verbose;
+    bool mode_selected = false;
+    bool qa_flags = false;
+    int arg_index = 1;
+    while (arg_index < argc) {
+        OutputMode requested_mode = mode;
+        bool is_mode = true;
+        if (!strcmp(argv[arg_index], "--verbose")) {
+            requested_mode = OutputMode::Verbose;
+        } else if (!strcmp(argv[arg_index], "--summary")) {
+            requested_mode = OutputMode::Summary;
+        } else if (!strcmp(argv[arg_index], "--evidence-json")) {
+            requested_mode = OutputMode::EvidenceJson;
+        } else {
+            is_mode = false;
+        }
+        if (is_mode) {
+            if (mode_selected) {
+                PrintUsage();
+                return kExitUsage;
+            }
+            mode = requested_mode;
+            mode_selected = true;
+            arg_index++;
+            continue;
+        }
+        if (!strcmp(argv[arg_index], "--qa-flags")) {
+            if (qa_flags) {
+                PrintUsage();
+                return kExitUsage;
+            }
+            qa_flags = true;
+            arg_index++;
+            continue;
+        }
+        break;
+    }
+    if (qa_flags && mode != OutputMode::EvidenceJson) {
+        fprintf(stderr, "[ColorBleed] ERROR: --qa-flags requires --evidence-json\n");
+        PrintUsage();
+        return kExitUsage;
+    }
+
     int remaining = argc - arg_index;
-    if (remaining < 1 || remaining > 2 || IsHelpFlag(argv[arg_index])) {
+    if (remaining < 1 || remaining > 2 ||
+        (remaining >= 1 && IsHelpFlag(argv[arg_index]))) {
         PrintUsage();
         return remaining == 1 && IsHelpFlag(argv[arg_index]) ? 0 : kExitUsage;
     }
@@ -653,7 +1052,7 @@ int main(int argc, char *argv[])
         if (mode == OutputMode::EvidenceJson) {
             PrintPreflightEvidenceJson(argv[arg_index],
                                        remaining == 2 ? argv[arg_index + 1] : nullptr,
-                                       kExitNoInput);
+                                       kExitNoInput, qa_flags);
         }
         return kExitNoInput;
     }
@@ -663,7 +1062,8 @@ int main(int argc, char *argv[])
         safe_dst = ValidateOutputPath(argv[arg_index + 1]);
         if (safe_dst.empty()) {
             if (mode == OutputMode::EvidenceJson) {
-                PrintPreflightEvidenceJson(resolved_src, argv[arg_index + 1], kExitUsage);
+                PrintPreflightEvidenceJson(resolved_src, argv[arg_index + 1],
+                                           kExitUsage, qa_flags);
             }
             return kExitUsage;
         }
@@ -677,7 +1077,8 @@ int main(int argc, char *argv[])
                 strerror(errno));
         if (mode == OutputMode::EvidenceJson) {
             PrintPreflightEvidenceJson(resolved_src,
-                                       safe_dst.empty() ? nullptr : safe_dst.c_str(), 70);
+                                       safe_dst.empty() ? nullptr : safe_dst.c_str(), 70,
+                                       qa_flags);
         }
         return 70;
     }
@@ -733,7 +1134,7 @@ int main(int argc, char *argv[])
     } else if (mode == OutputMode::Summary) {
         PrintSummary(result, *evidence);
     } else {
-        PrintEvidenceJson(resolved_src, dst_path, result, *evidence);
+        PrintEvidenceJson(resolved_src, dst_path, result, *evidence, qa_flags);
     }
 
     if (result.SanitizerFinding()) {

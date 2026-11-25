@@ -101,6 +101,71 @@ def build_tiff(profiles, descriptions=None):
     return bytes(output)
 
 
+def build_subifd_tiff(profile, subifd_offset_override=None,
+                      child_subifd_offset=None):
+    main_offset = 8
+    main_entry_count = 12
+    child_entry_count = 12 + (1 if child_subifd_offset is not None else 0)
+    main_size = 2 + main_entry_count * 12 + 4
+    child_offset = main_offset + main_size
+    child_size = 2 + child_entry_count * 12 + 4
+    payload_base = child_offset + child_size
+    payload = bytearray()
+
+    def image_entries(width, height, embedded_profile=None):
+        bits_offset = payload_base + len(payload)
+        payload.extend(struct.pack("<HHH", 8, 8, 8))
+        if len(payload) % 2:
+            payload.extend(b"\0")
+        pixel_bytes = width * height * 3
+        pixel_offset = payload_base + len(payload)
+        payload.extend(b"\0" * pixel_bytes)
+        if len(payload) % 2:
+            payload.extend(b"\0")
+        entries = [
+            (256, 4, 1, width),
+            (257, 4, 1, height),
+            (258, 3, 3, bits_offset),
+            (259, 3, 1, 1),
+            (262, 3, 1, 2),
+            (273, 4, 1, pixel_offset),
+            (277, 3, 1, 3),
+            (278, 4, 1, height),
+            (279, 4, 1, pixel_bytes),
+            (284, 3, 1, 1),
+            (296, 3, 1, 2),
+        ]
+        if embedded_profile is not None:
+            profile_offset = payload_base + len(payload)
+            payload.extend(embedded_profile)
+            if len(payload) % 2:
+                payload.extend(b"\0")
+            entries.append((34675, 7, len(embedded_profile), profile_offset))
+        return entries
+
+    main_entries = image_entries(2, 3)
+    main_entries.append(
+        (330, 13, 1, child_offset if subifd_offset_override is None
+         else subifd_offset_override)
+    )
+    child_entries = image_entries(1, 1, profile)
+    if child_subifd_offset is not None:
+        child_entries.append((330, 13, 1, child_subifd_offset))
+
+    output = bytearray(b"II" + struct.pack("<H", 42) + struct.pack("<I", main_offset))
+    for entries in (sorted(main_entries), sorted(child_entries)):
+        output += struct.pack("<H", len(entries))
+        for tag, value_type, count, value in entries:
+            output += struct.pack("<HHI", tag, value_type, count)
+            if value_type == 3 and count == 1:
+                output += struct.pack("<H", value) + b"\0\0"
+            else:
+                output += struct.pack("<I", value)
+        output += struct.pack("<I", 0)
+    output += payload
+    return bytes(output)
+
+
 def write(path, data):
     path.write_bytes(data)
 
@@ -131,6 +196,12 @@ def main():
         "noncompliant.tif": build_tiff([bytes(noncompliant)]),
         "nested-depth-512.tif": build_tiff([nested]),
         "multiple-icc.tif": build_tiff([source, source]),
+        "subifd-icc.tif": build_subifd_tiff(source),
+        "cyclic-subifd.tif": build_subifd_tiff(
+            source, child_subifd_offset=8
+        ),
+        "directory-cap.tif": build_tiff([source] * 257),
+        "truncated-subifd.tif": build_subifd_tiff(source, 0xFFFFFF00),
         "truncated-chain.tif": bytes(truncated_chain),
         "escaped-description.tif": build_tiff(
             [source], [b"bad\n\x1b[31mX!!\0"]

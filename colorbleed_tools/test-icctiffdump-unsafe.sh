@@ -157,6 +157,62 @@ for config in $configs; do
         '.tiff.directoriesRead == 2 and .tiff.iccDirectories == 2 and
          .tiff.selectedDirectory == 0' "$config_dir/multiple-icc/stdout"
 
+    subifd_out="$config_dir/subifd.icc"
+    run_case "$config" subifd-icc 0 "$tool" --evidence-json --qa-flags \
+        "$out_root/fixtures/subifd-icc.tif" "$subifd_out"
+    check "$config" subifd-icc byte-equality cmp -s "$source_icc" "$subifd_out"
+    check "$config" subifd-icc evidence jq -e \
+        '.tiff.directoriesRead == 2 and .tiff.mainDirectories == 1 and
+         .tiff.subIfdDirectories == 1 and .tiff.subIfdReferences == 1 and
+         .tiff.iccDirectories == 1 and .tiff.selectedDirectory == 1 and
+         .tiff.selectedDirectoryKind == "sub-ifd" and .tiff.graphComplete == true and
+         .tiff.directories[0].kind == "main-ifd" and
+         .tiff.directories[0].width == 2 and .tiff.directories[0].height == 3 and
+         .tiff.directories[0].pixelCount == 6 and
+         .tiff.directories[1].kind == "sub-ifd" and
+         .tiff.directories[1].parentDirectory == 0 and
+         .tiff.directories[1].depth == 1 and
+         .tiff.directories[1].icc.bytes > 0 and
+         .qaFlags.imageMetadataOnly == true and .qaFlags.decodedPixels == 0 and
+         .qaFlags.decodedBytes == 0 and .qaFlags.byteExactExtraction == true and
+         .qaFlags.geometryReported == true and
+         .qaFlags.directoryGraphComplete == true and
+         .sandbox.exitCode == 0' "$config_dir/subifd-icc/stdout"
+
+    cyclic_out="$config_dir/cyclic-subifd.icc"
+    run_case "$config" cyclic-subifd 0 "$tool" --evidence-json --qa-flags \
+        "$out_root/fixtures/cyclic-subifd.tif" "$cyclic_out"
+    check "$config" cyclic-subifd byte-equality cmp -s "$source_icc" "$cyclic_out"
+    check "$config" cyclic-subifd evidence jq -e \
+        '.tiff.directoriesRead == 2 and .tiff.subIfdReferences == 2 and
+         .tiff.cycleReferences == 1 and .tiff.graphComplete == true and
+         .qaFlags.cycleReferencesObserved == true and
+         .sandbox.exitCode == 0' "$config_dir/cyclic-subifd/stdout"
+
+    run_case "$config" directory-cap 8 "$tool" --evidence-json --qa-flags \
+        "$out_root/fixtures/directory-cap.tif" "$config_dir/directory-cap.icc"
+    check "$config" directory-cap no-output test ! -e "$config_dir/directory-cap.icc"
+    check "$config" directory-cap evidence jq -e \
+        '.tiff.directoriesRead == 256 and .tiff.mainDirectories == 256 and
+         .tiff.mainChainComplete == false and .tiff.graphComplete == false and
+         .tiff.directoryLimitReached == true and .icc.extracted == false and
+         .qaFlags.directoryLimitReached == true and
+         .sandbox.exitCode == 8' "$config_dir/directory-cap/stdout"
+
+    run_case "$config" truncated-subifd 8 "$tool" --evidence-json --qa-flags \
+        "$out_root/fixtures/truncated-subifd.tif" "$config_dir/truncated-subifd.icc"
+    check "$config" truncated-subifd no-output test \
+        ! -e "$config_dir/truncated-subifd.icc"
+    check "$config" truncated-subifd evidence jq -e \
+        '.sandbox.exitCode == 8 and .tiff.mainChainComplete == true and
+         .tiff.subIfdTraversalComplete == false and .tiff.graphComplete == false and
+         .tiff.errors > 0 and .icc.extracted == false and
+         .qaFlags.directoryGraphComplete == false' \
+        "$config_dir/truncated-subifd/stdout"
+
+    run_case "$config" qa-flags-requires-evidence 64 "$tool" --qa-flags \
+        "$out_root/fixtures/valid.tif"
+
     run_case "$config" truncated-chain 8 "$tool" --evidence-json \
         "$out_root/fixtures/truncated-chain.tif" "$config_dir/truncated.icc"
     check "$config" truncated-chain no-output test ! -e "$config_dir/truncated.icc"

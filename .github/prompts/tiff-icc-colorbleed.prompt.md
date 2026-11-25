@@ -8,15 +8,28 @@ description: Dump a TIFF and preserve its embedded ICC profile with ColorBleed d
 Use the sandboxed unsafe TIFF reader before invoking profile-only tools:
 
 ```bash
-out_dir=$(mktemp -d) && colorbleed_tools/iccTiffDump_unsafe --evidence-json INPUT.tif "$out_dir/embedded.icc" >"$out_dir/evidence.json" 2>"$out_dir/tiff.err"; rc=$?; printf 'exit=%d evidence=%s output=%s\n' "$rc" "$out_dir/evidence.json" "$out_dir/embedded.icc"
+out_dir=$(mktemp -d) && .github/scripts/icc-hostile-input-runner.sh \
+  --input INPUT.tif --workdir "$PWD" -- \
+  colorbleed_tools/iccTiffDump_unsafe --evidence-json --qa-flags \
+  @INPUT0@ @SCRATCH@/embedded.icc \
+  >"$out_dir/evidence.json" 2>"$out_dir/tiff.err"; \
+  rc=$?; printf 'exit=%d evidence=%s runner=%s\n' \
+  "$rc" "$out_dir/evidence.json" "$out_dir/tiff.err"
 ```
 
 Validate the JSON with `jq` and report the command exit code, sandbox status,
-TIFF directory and ICC-bearing-directory counts, selected directory, embedded
-profile length and SHA-256, extraction path, and whether ICC open, recursive tag
-loading, and validation ran. Preserve stderr separately from the JSON evidence.
+TIFF main/SubIFD counts and references, per-directory geometry and provenance,
+graph completeness, selected directory, embedded profile length and SHA-256,
+extraction path, and whether ICC open, recursive tag loading, and validation
+ran. Preserve stderr separately from the JSON evidence.
 The output ICC is the TIFF field's original byte sequence; do not replace it
 with a profile reserialized by `SaveIccProfile`.
+Use the runner JSON's `evidenceDir` to locate `embedded.icc`. Cross-check the
+same carrier with contained native `iccTiffDump`; native extraction is allowed
+and preserves the raw TIFF ICC field before profile validation. Native
+`iccTiffDump` reports SubIFD offsets but does not recursively follow them. The
+ColorBleed result may support a bounded whole-graph claim only when
+`tiff.graphComplete=true`; otherwise report the exact traversal limit or error.
 
 Interpret exit 6 as a validation finding with a preserved artifact. Treat exit
 86 as a strict sanitizer finding before applying the generic 1-127 soft-failure

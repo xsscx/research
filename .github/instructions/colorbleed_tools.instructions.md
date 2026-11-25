@@ -69,7 +69,7 @@ cd colorbleed_tools && make setup && make
 # Dump TIFF structure, ICC diagnostics, and exact embedded profile bytes
 ./iccTiffDump_unsafe input.tif output.icc
 ./iccTiffDump_unsafe --summary input.tif output.icc
-./iccTiffDump_unsafe --evidence-json input.tif output.icc >evidence.json
+./iccTiffDump_unsafe --evidence-json --qa-flags input.tif output.icc >evidence.json
 
 # Extract JPEG ICC chunks; recover malformed ordering for forensic analysis
 ./iccJpegDump_unsafe --forensic input.jpg output.icc
@@ -154,11 +154,14 @@ For malformed ICC blobs, exit 6 means the requested XML or JSON diagnostic was
 written successfully; retain that output as forensic data rather than treating
 it as a semantic round-trip profile representation. Explicit diagnostic
 restoration returns 0 only after byte length and hash verification succeeds.
-For TIFF automation, use `--evidence-json`: stdout then contains exactly one
-`colorbleed-tiff-evidence/v1` object, while diagnostics remain on stderr. Do not
-parse the verbose directory dump. The extraction is atomically published before
-ICC parsing, and evidence separately records extraction, parse, tag-load,
-validation, libtiff, sanitizer, signal, and timeout state. See the exit table in
+For TIFF automation, use `--evidence-json --qa-flags`: stdout then contains
+exactly one `colorbleed-tiff-evidence/v1` object, while diagnostics remain on
+stderr. Do not parse the verbose directory dump. The bounded traversal visits
+the main chain first and then nested SubIFDs without decoding image pixels.
+Evidence records per-directory provenance, geometry, codec fields, ICC hashes,
+graph completeness, extraction, parse, tag-load, validation, libtiff,
+sanitizer, signal, and timeout state. The extraction is atomically published
+only after graph traversal completes. See the exit table in
 `colorbleed_tools/Readme.md`; check strict sanitizer exit 86 before applying the
 generic 1-127 soft-failure rule.
 Exit 66 means an input path could not be resolved. For `make qa`, first verify

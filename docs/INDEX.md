@@ -28,6 +28,7 @@ material. Keep volatile counts, one-off results, and raw logs out of hub docs.
 | Review TIFF-specific analysis | `tiffimg/START_HERE.md` |
 | Review issue 2385 local TIFF fixture findings | `analysis/iccdev-issue-2385-local-tiff-audit.md` |
 | Dump TIFF structure and preserve an embedded ICC | `../colorbleed_tools/Readme.md`, `../.github/prompts/tiff-icc-colorbleed.prompt.md` |
+| Extract ICC profiles from gzip, PNG, TIFF, JPEG, HEIF, HEIC, or AVIF carriers | `../.github/skills/icc-security-analysis/SKILL.md`, `../.github/prompts/triage-cve-poc.prompt.md` |
 | Set up Apple Silicon host flow | `LOCAL_MACOS_ARM64_ONBOARDING.md` |
 | Configure or troubleshoot MCP servers (`.mcp.json`) | `MCP_SERVER_SETUP.md` |
 | Configure or validate Codex Security and Daybreak Blue | `Testing/CODEX_SECURITY_DAYBREAK.md` |
