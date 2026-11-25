@@ -31,6 +31,10 @@ source_bytes=$(stat -Lc '%s' "$source_icc")
 mkdir -p "$out_root/fixtures"
 python3 "$script_dir/generate-tiff-regression-fixtures.py" \
     --source-icc "$source_icc" --out-dir "$out_root/fixtures"
+valid_tiff_sha=$(sha256sum "$out_root/fixtures/valid.tif" | awk '{print $1}')
+valid_tiff_bytes=$(stat -Lc '%s' "$out_root/fixtures/valid.tif")
+no_profile_tiff_sha=$(sha256sum "$no_profile_tiff" | awk '{print $1}')
+no_profile_tiff_bytes=$(stat -Lc '%s' "$no_profile_tiff")
 printf 'config\tcase\texit_code\tresult\n' >"$out_root/results.tsv"
 
 record() {
@@ -89,8 +93,20 @@ for config in $configs; do
     valid_out="$config_dir/valid.icc"
     run_case "$config" valid 0 "$tool" --evidence-json --qa-flags \
         "$out_root/fixtures/valid.tif" "$valid_out"
-    check "$config" valid evidence jq -e '.schema == "colorbleed-tiff-evidence/v1" and
+    # shellcheck disable=SC2016  # Variables are jq arguments.
+    check "$config" valid evidence jq -e \
+        --arg valid_tiff_sha "$valid_tiff_sha" \
+        --argjson valid_tiff_bytes "$valid_tiff_bytes" \
+        '.schema == "colorbleed-tiff-evidence/v1" and
         .outcome == "clean" and .tiff.directoriesRead == 1 and
+        .inputIdentity.algorithm == "sha256" and
+        .inputIdentity.status == "complete" and
+        .inputIdentity.complete == true and
+        .inputIdentity.sha256 == $valid_tiff_sha and
+        .inputIdentity.bytesHashed == $valid_tiff_bytes and
+        .inputIdentity.expectedBytes == $valid_tiff_bytes and
+        .inputIdentity.sizeMatchesPreflight == true and
+        .inputIdentity.stableThroughProcessing == true and
         .tiff.iccDirectories == 1 and .tiff.selectedDirectory == 0 and
         .tiff.bigTiff == false and .tiff.bigEndian == false and
         .icc.bytes == .icc.carrierBytes and .icc.sha256 == .icc.carrierSha256 and
@@ -154,6 +170,7 @@ for config in $configs; do
         .telemetry.iccHashInputBytes == (2 * .icc.carrierBytes) and
         .telemetry.selectedBytesStaged == .icc.carrierBytes and
         .telemetry.selectedBytesPublished == .icc.carrierBytes and
+        .telemetry.timingMicroseconds.inputHash > 0 and
         .telemetry.timingMicroseconds.totalChild > 0 and
         .telemetry.resourceUsage.maxResidentSetKb > 0 and
         .sandbox.exitCode == 0 and .sandbox.crashed == false' \
@@ -162,6 +179,28 @@ for config in $configs; do
     check "$config" valid digest test \
         "$(jq -r .icc.sha256 "$config_dir/valid/stdout")" = \
         "$(sha256sum "$source_icc" | awk '{print $1}')"
+
+    input_hash_limited_out="$config_dir/input-hash-limited.icc"
+    run_case "$config" input-hash-limited 0 env \
+        COLORBLEED_MAX_INPUT_HASH_BYTES=1 \
+        "$tool" --evidence-json "$out_root/fixtures/valid.tif" \
+        "$input_hash_limited_out"
+    check "$config" input-hash-limited byte-equality cmp -s \
+        "$source_icc" "$input_hash_limited_out"
+    # shellcheck disable=SC2016  # $valid_tiff_bytes is a jq argument.
+    check "$config" input-hash-limited evidence jq -e \
+        --argjson valid_tiff_bytes "$valid_tiff_bytes" \
+        '.inputIdentity.status == "size-limit-exceeded" and
+         .inputIdentity.complete == false and
+         .inputIdentity.sha256 == null and
+         .inputIdentity.bytesHashed == 0 and
+         .inputIdentity.byteLimit == 1 and
+         .inputIdentity.expectedBytes == $valid_tiff_bytes and
+         .inputIdentity.sizeMatchesPreflight == true and
+         .inputIdentity.stableThroughProcessing == null and
+         .icc.extracted == true and .icc.opened == true and
+         .icc.tagsLoaded == true and .sandbox.exitCode == 0' \
+        "$config_dir/input-hash-limited/stdout"
 
     for format_case in classic-big-endian bigtiff-little-endian \
         bigtiff-big-endian; do
@@ -182,6 +221,9 @@ for config in $configs; do
                 expected_big_endian=true
                 ;;
         esac
+        fixture_sha256=$(sha256sum "$out_root/fixtures/$fixture_name" | \
+            awk '{print $1}')
+        fixture_bytes=$(stat -Lc '%s' "$out_root/fixtures/$fixture_name")
         format_out="$config_dir/$format_case.icc"
         run_case "$config" "$format_case" 0 "$tool" --evidence-json --qa-flags \
             "$out_root/fixtures/$fixture_name" "$format_out"
@@ -192,7 +234,14 @@ for config in $configs; do
             --argjson expected_big_tiff "$expected_big_tiff" \
             --argjson expected_big_endian "$expected_big_endian" \
             --argjson source_bytes "$source_bytes" \
-            '.tiff.bigTiff == $expected_big_tiff and
+            --arg fixture_sha256 "$fixture_sha256" \
+            --argjson fixture_bytes "$fixture_bytes" \
+            '.inputIdentity.status == "complete" and
+             .inputIdentity.sha256 == $fixture_sha256 and
+             .inputIdentity.bytesHashed == $fixture_bytes and
+             .inputIdentity.expectedBytes == $fixture_bytes and
+             .inputIdentity.stableThroughProcessing == true and
+             .tiff.bigTiff == $expected_big_tiff and
              .tiff.bigEndian == $expected_big_endian and
              .tiff.directoriesRead == 1 and .tiff.mainDirectories == 1 and
              .tiff.subIfdDirectories == 0 and .tiff.graphComplete == true and
@@ -333,8 +382,15 @@ for config in $configs; do
          .sandbox.exitCode == 4' "$config_dir/truncated-tag-table/stdout"
 
     run_case "$config" no-profile 0 "$tool" --evidence-json "$no_profile_tiff"
+    # shellcheck disable=SC2016  # Variables are jq arguments.
     check "$config" no-profile evidence jq -e \
-        '.tiff.iccDirectories == 0 and .icc.extracted == false and
+        --arg no_profile_tiff_sha "$no_profile_tiff_sha" \
+        --argjson no_profile_tiff_bytes "$no_profile_tiff_bytes" \
+        '.inputIdentity.status == "complete" and
+        .inputIdentity.sha256 == $no_profile_tiff_sha and
+        .inputIdentity.bytesHashed == $no_profile_tiff_bytes and
+        .inputIdentity.stableThroughProcessing == true and
+        .tiff.iccDirectories == 0 and .icc.extracted == false and
         .icc.sha256 == null and .icc.carrierBytes == 0 and
         .icc.carrierBytesMultipleOf4 == null and
         .icc.headerDeclaredProfileBytes == null and
@@ -354,9 +410,27 @@ for config in $configs; do
         "$out_root/fixtures/does-not-exist.tif"
     check "$config" missing-input evidence jq -e \
         '.outcome == "soft-failure" and .sandbox.exitCode == 66 and
+         .inputIdentity.status == "not-attempted" and
+         .inputIdentity.complete == false and
+         .inputIdentity.sha256 == null and
+         .inputIdentity.bytesHashed == 0 and
+         .inputIdentity.stableThroughProcessing == null and
          .tiff.directoriesRead == 0 and .tiff.iccFieldLimitExceeded == false and
          .icc.extracted == false and .qaFlags.geometryReported == false' \
         "$config_dir/missing-input/stdout"
+
+    run_case "$config" non-regular-input 2 "$tool" --evidence-json \
+        "$out_root/fixtures"
+    check "$config" non-regular-input evidence jq -e \
+        '.inputIdentity.status == "not-regular" and
+         .inputIdentity.complete == false and
+         .inputIdentity.sha256 == null and
+         .inputIdentity.bytesHashed == 0 and
+         .inputIdentity.expectedBytes == null and
+         .inputIdentity.sizeMatchesPreflight == null and
+         .inputIdentity.stableThroughProcessing == null and
+         .tiff.directoriesRead == 0 and .sandbox.exitCode == 2' \
+        "$config_dir/non-regular-input/stdout"
 
     no_profile_out="$config_dir/no-profile.icc"
     run_case "$config" no-profile-export 3 "$tool" --evidence-json \
@@ -842,8 +916,19 @@ for config in $configs; do
     run_case "$config" truncated-chain 8 "$tool" --evidence-json \
         "$out_root/fixtures/truncated-chain.tif" "$config_dir/truncated.icc"
     check "$config" truncated-chain no-output test ! -e "$config_dir/truncated.icc"
+    truncated_chain_sha=$(sha256sum "$out_root/fixtures/truncated-chain.tif" | \
+        awk '{print $1}')
+    truncated_chain_bytes=$(stat -Lc '%s' \
+        "$out_root/fixtures/truncated-chain.tif")
+    # shellcheck disable=SC2016  # Variables are jq arguments.
     check "$config" truncated-chain evidence jq -e \
-        '.sandbox.exitCode == 8 and .tiff.errors > 0 and
+        --arg truncated_chain_sha "$truncated_chain_sha" \
+        --argjson truncated_chain_bytes "$truncated_chain_bytes" \
+        '.inputIdentity.status == "complete" and
+         .inputIdentity.sha256 == $truncated_chain_sha and
+         .inputIdentity.bytesHashed == $truncated_chain_bytes and
+         .inputIdentity.stableThroughProcessing == true and
+         .sandbox.exitCode == 8 and .tiff.errors > 0 and
          .icc.extracted == false' "$config_dir/truncated-chain/stdout"
 
     existing_out="$config_dir/existing.icc"

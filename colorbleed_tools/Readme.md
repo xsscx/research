@@ -92,6 +92,19 @@ completion, ICC open and recursive-tag-load states, validation status, libtiff
 warning/error counts, and the final sandbox result. Cyclic and duplicate
 references are counted and never followed twice.
 
+The additive `inputIdentity` object hashes the complete resolved regular TIFF
+file with SHA-256 before libtiff traversal. It reports status, completion,
+digest, bytes hashed, expected size, device and inode, agreement with the
+preflight size, and whether device, inode, size, modification time, and change
+time remained stable through TIFF and ICC processing. `complete` proves a full
+stable read; consumers that need to bind parser evidence to that snapshot must
+also require `stableThroughProcessing=true`. Open, stat, digest, and read
+failures, non-regular inputs, and changes during hashing are explicit statuses
+and do not reinterpret embedded-field hashes or suppress otherwise recoverable
+extraction. Inputs above the default 8 GiB identity ceiling report
+`size-limit-exceeded` and continue without hashing; operators may lower that
+ceiling with `COLORBLEED_MAX_INPUT_HASH_BYTES`.
+
 The additive `extractionSet` object reports whether all-field extraction was
 requested, its output directory, staging and publication state, observed,
 staged, and published artifact and byte counts, the aggregate byte ceiling,
@@ -203,7 +216,8 @@ bytes, fields and bytes hashed, selected bytes staged and published, phase
 timings in monotonic microseconds, child CPU time, and peak resident set size.
 It also reports extraction-set bytes staged and published. The set counters are
 zero when `--extract-all` was not requested.
-`tiffTraversal` is inclusive of field analysis and selected-field staging;
+`inputHash` measures the independent complete-input pass. `tiffTraversal` is
+inclusive of field analysis and selected-field staging;
 `totalChild` is inclusive of traversal, publication, parsing, tag loading, and
 validation. Linux reports `maxResidentSetKb` in KiB. These measurements aid
 debugging and comparative QA; they are not stable benchmark guarantees.
@@ -230,20 +244,27 @@ Normative and supporting sources are checked in as
 `../docs/iccDEV/specifications/ICC-Technote-ProfileEmbedding.pdf`.
 
 Limits are 8 GiB virtual memory outside ASan, 120 CPU seconds, 120 wall seconds,
-4 GiB per output file, 8 GiB for one extraction set, 256 unique TIFF
-directories, 16 nested SubIFD levels, and 20 libtiff warning/error messages of
-each kind. The TIFF ICC field uses its natural 32-bit byte-count range by
-default. Tests or operators may set a lower field ceiling with
+4 GiB per output file, 8 GiB for one extraction set, 8 GiB for complete-input
+identity hashing, 256 unique TIFF directories, 16 nested SubIFD levels, and 20
+libtiff warning/error messages of each kind. The TIFF ICC field uses its
+natural 32-bit byte-count range by default. Tests or operators may set a lower
+field ceiling with
 `COLORBLEED_MAX_ICC_BYTES` and a lower all-field aggregate ceiling with
-`COLORBLEED_MAX_EXTRACT_ALL_BYTES`; invalid values and values above the built-in
-ceilings are ignored. If any visited ICC field exceeds its ceiling, the bounded
-graph is still reported but no artifact is published. If the extraction set
+`COLORBLEED_MAX_EXTRACT_ALL_BYTES`. `COLORBLEED_MAX_INPUT_HASH_BYTES` may lower
+the input-identity ceiling. Invalid values and values above the built-in
+ceilings are ignored. If any visited ICC field exceeds its ceiling, the
+bounded graph is still reported but no artifact is published. If the extraction set
 exceeds its aggregate ceiling, exit 7 reports the fully observed graph and
 rolls back the private staging directory. The selected ICC is staged to a file
 while the graph is traversed and is parsed through
 iccDEV's file-backed reader, avoiding a second profile-sized in-memory copy.
 Extraction stages beside the destination; report-only runs use `TMPDIR` or
 `/tmp` when `TMPDIR` is unset.
+
+Complete-input hashing uses a 1 MiB streaming buffer inside the same CPU, wall,
+and virtual-memory sandbox. Hash failure is additive evidence rather than a new
+tool exit; libtiff retains authority over whether the TIFF itself can be
+opened. Non-regular inputs are not consumed by the identity pass.
 
 #### TIFF exit and evidence contract
 

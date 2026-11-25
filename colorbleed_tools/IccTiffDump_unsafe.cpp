@@ -24,6 +24,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include <openssl/evp.h>
 #include <openssl/sha.h>
 #include <tiffio.h>
 
@@ -40,6 +41,7 @@ static constexpr unsigned int kMaxDirectories = 256;
 static constexpr unsigned int kMaxSubIfdDepth = 16;
 static constexpr uint32_t kMaxEmbeddedProfileBytes = UINT32_MAX;
 static constexpr uint64_t kMaxExtractionSetBytes = 8ULL * 1024 * 1024 * 1024;
+static constexpr uint64_t kMaxInputIdentityBytes = 8ULL * 1024 * 1024 * 1024;
 static constexpr unsigned int kMaxLibTiffMessages = 20;
 static constexpr unsigned int kMaxReportedTags = 256;
 static constexpr unsigned int kNoArtifact = UINT_MAX;
@@ -80,6 +82,18 @@ enum class IccLayoutReason : uint8_t {
     TagCountUnavailable,
     TagTableOutsideDeclaredProfile,
     ReportLimit,
+};
+
+enum class InputIdentityStatus : uint8_t {
+    NotAttempted,
+    Complete,
+    OpenFailed,
+    StatFailed,
+    NotRegular,
+    SizeLimitExceeded,
+    DigestFailed,
+    ReadFailed,
+    ChangedDuringHash,
 };
 
 struct TiffDirectoryEvidence {
@@ -200,6 +214,15 @@ struct TiffEvidence {
     uint64_t temporary_device;
     uint64_t temporary_inode;
     uint64_t input_file_bytes;
+    uint64_t input_identity_device;
+    uint64_t input_identity_inode;
+    uint64_t input_identity_expected_bytes;
+    uint64_t input_identity_bytes_hashed;
+    uint64_t input_identity_byte_limit;
+    int64_t input_identity_mtime_seconds;
+    int64_t input_identity_mtime_nanoseconds;
+    int64_t input_identity_ctime_seconds;
+    int64_t input_identity_ctime_nanoseconds;
     uint64_t icc_carrier_bytes_observed;
     uint64_t icc_hash_input_bytes;
     uint64_t selected_bytes_staged;
@@ -211,6 +234,7 @@ struct TiffEvidence {
     uint64_t open_microseconds;
     uint64_t tag_load_microseconds;
     uint64_t validation_microseconds;
+    uint64_t input_hash_microseconds;
     uint64_t total_microseconds;
     uint64_t user_cpu_microseconds;
     uint64_t system_cpu_microseconds;
@@ -242,6 +266,9 @@ struct TiffEvidence {
     uint64_t extraction_bytes_published;
     uint64_t extraction_byte_limit;
     bool input_regular_file;
+    bool input_identity_baseline_available;
+    bool input_identity_stability_checked;
+    bool input_identity_stable_through_processing;
     bool tag_directory_available;
     bool tag_report_limit_reached;
     bool tag_layout_proof_complete;
@@ -257,7 +284,9 @@ struct TiffEvidence {
     uint64_t tag_entries_parsed;
     IccLayoutAnalysisStatus tag_layout_status;
     IccLayoutReason tag_layout_reason;
+    InputIdentityStatus input_identity_status;
     char sha256[SHA256_DIGEST_LENGTH * 2 + 1];
+    char input_sha256[SHA256_DIGEST_LENGTH * 2 + 1];
     char temporary_path[PATH_MAX];
     IccTagEvidence tags[kMaxReportedTags];
     IccTagLayoutEntryEvidence tag_layout_entries[kMaxReportedTags];
@@ -308,6 +337,26 @@ static uint64_t ExtractionSetLimit()
                 "COLORBLEED_MAX_EXTRACT_ALL_BYTES='%s'\n",
                 icSanitizeConsoleText(value).c_str());
         return kMaxExtractionSetBytes;
+    }
+    return static_cast<uint64_t>(parsed);
+}
+
+static uint64_t InputIdentityLimit()
+{
+    const char *value = getenv("COLORBLEED_MAX_INPUT_HASH_BYTES");
+    if (!value || !value[0]) {
+        return kMaxInputIdentityBytes;
+    }
+
+    char *end = nullptr;
+    errno = 0;
+    unsigned long long parsed = strtoull(value, &end, 10);
+    if (errno || !end || *end || parsed == 0 || parsed > kMaxInputIdentityBytes) {
+        fprintf(stderr,
+                "[ColorBleed] WARNING: ignoring invalid "
+                "COLORBLEED_MAX_INPUT_HASH_BYTES='%s'\n",
+                icSanitizeConsoleText(value).c_str());
+        return kMaxInputIdentityBytes;
     }
     return static_cast<uint64_t>(parsed);
 }
@@ -391,6 +440,22 @@ static const char *IccLayoutReasonName(IccLayoutReason reason)
         case IccLayoutReason::TagTableOutsideDeclaredProfile:
             return "tag-table-outside-declared-profile";
         case IccLayoutReason::ReportLimit: return "report-limit";
+    }
+    return "unknown";
+}
+
+static const char *InputIdentityStatusName(InputIdentityStatus status)
+{
+    switch (status) {
+        case InputIdentityStatus::NotAttempted: return "not-attempted";
+        case InputIdentityStatus::Complete: return "complete";
+        case InputIdentityStatus::OpenFailed: return "open-failed";
+        case InputIdentityStatus::StatFailed: return "stat-failed";
+        case InputIdentityStatus::NotRegular: return "not-regular";
+        case InputIdentityStatus::SizeLimitExceeded: return "size-limit-exceeded";
+        case InputIdentityStatus::DigestFailed: return "digest-failed";
+        case InputIdentityStatus::ReadFailed: return "read-failed";
+        case InputIdentityStatus::ChangedDuringHash: return "changed-during-hash";
     }
     return "unknown";
 }
@@ -504,6 +569,178 @@ static std::string Sha256Hex(const icUInt8Number *data, size_t size)
         result += hex[byte & 0xf];
     }
     return result;
+}
+
+static int64_t StatMtimeSeconds(const struct stat& value)
+{
+#if defined(__APPLE__)
+    return static_cast<int64_t>(value.st_mtimespec.tv_sec);
+#else
+    return static_cast<int64_t>(value.st_mtim.tv_sec);
+#endif
+}
+
+static int64_t StatMtimeNanoseconds(const struct stat& value)
+{
+#if defined(__APPLE__)
+    return static_cast<int64_t>(value.st_mtimespec.tv_nsec);
+#else
+    return static_cast<int64_t>(value.st_mtim.tv_nsec);
+#endif
+}
+
+static int64_t StatCtimeSeconds(const struct stat& value)
+{
+#if defined(__APPLE__)
+    return static_cast<int64_t>(value.st_ctimespec.tv_sec);
+#else
+    return static_cast<int64_t>(value.st_ctim.tv_sec);
+#endif
+}
+
+static int64_t StatCtimeNanoseconds(const struct stat& value)
+{
+#if defined(__APPLE__)
+    return static_cast<int64_t>(value.st_ctimespec.tv_nsec);
+#else
+    return static_cast<int64_t>(value.st_ctim.tv_nsec);
+#endif
+}
+
+static bool InputIdentityStatMatches(const struct stat& value,
+                                     const TiffEvidence& evidence)
+{
+    return S_ISREG(value.st_mode) && value.st_size >= 0 &&
+        static_cast<uint64_t>(value.st_dev) == evidence.input_identity_device &&
+        static_cast<uint64_t>(value.st_ino) == evidence.input_identity_inode &&
+        static_cast<uint64_t>(value.st_size) ==
+            evidence.input_identity_expected_bytes &&
+        StatMtimeSeconds(value) == evidence.input_identity_mtime_seconds &&
+        StatMtimeNanoseconds(value) == evidence.input_identity_mtime_nanoseconds &&
+        StatCtimeSeconds(value) == evidence.input_identity_ctime_seconds &&
+        StatCtimeNanoseconds(value) == evidence.input_identity_ctime_nanoseconds;
+}
+
+static void CaptureInputIdentity(const char *path, TiffEvidence *evidence)
+{
+    if (!path || !evidence) {
+        return;
+    }
+
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) {
+        evidence->input_identity_status = InputIdentityStatus::OpenFailed;
+        return;
+    }
+
+    struct stat before;
+    if (fstat(fd, &before) != 0) {
+        evidence->input_identity_status = InputIdentityStatus::StatFailed;
+        close(fd);
+        return;
+    }
+    if (!S_ISREG(before.st_mode) || before.st_size < 0) {
+        evidence->input_identity_status = InputIdentityStatus::NotRegular;
+        close(fd);
+        return;
+    }
+
+    evidence->input_identity_baseline_available = true;
+    evidence->input_identity_device = static_cast<uint64_t>(before.st_dev);
+    evidence->input_identity_inode = static_cast<uint64_t>(before.st_ino);
+    evidence->input_identity_expected_bytes =
+        static_cast<uint64_t>(before.st_size);
+    evidence->input_identity_mtime_seconds = StatMtimeSeconds(before);
+    evidence->input_identity_mtime_nanoseconds = StatMtimeNanoseconds(before);
+    evidence->input_identity_ctime_seconds = StatCtimeSeconds(before);
+    evidence->input_identity_ctime_nanoseconds = StatCtimeNanoseconds(before);
+    if (evidence->input_identity_expected_bytes >
+        evidence->input_identity_byte_limit) {
+        evidence->input_identity_status = InputIdentityStatus::SizeLimitExceeded;
+        close(fd);
+        return;
+    }
+
+    EVP_MD_CTX *context = EVP_MD_CTX_new();
+    if (!context || EVP_DigestInit_ex(context, EVP_sha256(), nullptr) != 1) {
+        evidence->input_identity_status = InputIdentityStatus::DigestFailed;
+        EVP_MD_CTX_free(context);
+        close(fd);
+        return;
+    }
+
+    std::vector<unsigned char> buffer(1024 * 1024);
+    bool digest_failed = false;
+    bool read_failed = false;
+    for (;;) {
+        ssize_t count = read(fd, buffer.data(), buffer.size());
+        if (count < 0 && errno == EINTR) {
+            continue;
+        }
+        if (count < 0) {
+            read_failed = true;
+            break;
+        }
+        if (count == 0) {
+            break;
+        }
+        if (EVP_DigestUpdate(context, buffer.data(),
+                             static_cast<size_t>(count)) != 1) {
+            digest_failed = true;
+            break;
+        }
+        evidence->input_identity_bytes_hashed +=
+            static_cast<uint64_t>(count);
+    }
+
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    unsigned int digest_size = 0;
+    if (!read_failed && !digest_failed &&
+        EVP_DigestFinal_ex(context, digest, &digest_size) != 1) {
+        digest_failed = true;
+    }
+    EVP_MD_CTX_free(context);
+
+    struct stat after;
+    bool after_available = fstat(fd, &after) == 0;
+    close(fd);
+
+    if (read_failed) {
+        evidence->input_identity_status = InputIdentityStatus::ReadFailed;
+        return;
+    }
+    if (digest_failed || digest_size != SHA256_DIGEST_LENGTH) {
+        evidence->input_identity_status = InputIdentityStatus::DigestFailed;
+        return;
+    }
+    if (!after_available || !InputIdentityStatMatches(after, *evidence) ||
+        evidence->input_identity_bytes_hashed !=
+            evidence->input_identity_expected_bytes) {
+        evidence->input_identity_status = InputIdentityStatus::ChangedDuringHash;
+        return;
+    }
+
+    static const char hex[] = "0123456789abcdef";
+    for (unsigned int i = 0; i < SHA256_DIGEST_LENGTH; i++) {
+        evidence->input_sha256[i * 2] = hex[(digest[i] >> 4) & 0xf];
+        evidence->input_sha256[i * 2 + 1] = hex[digest[i] & 0xf];
+    }
+    evidence->input_sha256[SHA256_DIGEST_LENGTH * 2] = '\0';
+    evidence->input_identity_status = InputIdentityStatus::Complete;
+}
+
+static void VerifyInputIdentityStability(const char *path,
+                                         TiffEvidence *evidence)
+{
+    if (!path || !evidence ||
+        evidence->input_identity_status != InputIdentityStatus::Complete) {
+        return;
+    }
+    evidence->input_identity_stability_checked = true;
+    struct stat current;
+    evidence->input_identity_stable_through_processing =
+        stat(path, &current) == 0 &&
+        InputIdentityStatMatches(current, *evidence);
 }
 
 static void AnalyzeIccField(const icUInt8Number *data, uint32_t size,
@@ -2248,6 +2485,52 @@ static void PrintExtractionSetJson(const char *dst_path,
     printf("]},");
 }
 
+static void PrintInputIdentityJson(const TiffEvidence& evidence)
+{
+    bool complete =
+        evidence.input_identity_status == InputIdentityStatus::Complete;
+    printf("\"inputIdentity\":{\"algorithm\":\"sha256\","
+           "\"status\":\"%s\",\"complete\":%s,",
+           InputIdentityStatusName(evidence.input_identity_status),
+           complete ? "true" : "false");
+    if (evidence.input_sha256[0]) {
+        printf("\"sha256\":\"%s\",", evidence.input_sha256);
+    } else {
+        printf("\"sha256\":null,");
+    }
+    printf("\"bytesHashed\":%llu,\"byteLimit\":%llu,",
+           static_cast<unsigned long long>(
+               evidence.input_identity_bytes_hashed),
+           static_cast<unsigned long long>(
+               evidence.input_identity_byte_limit));
+    if (evidence.input_identity_baseline_available) {
+        printf("\"expectedBytes\":%llu,\"device\":%llu,\"inode\":%llu,",
+               static_cast<unsigned long long>(
+                   evidence.input_identity_expected_bytes),
+               static_cast<unsigned long long>(
+                   evidence.input_identity_device),
+               static_cast<unsigned long long>(
+                   evidence.input_identity_inode));
+    } else {
+        printf("\"expectedBytes\":null,\"device\":null,\"inode\":null,");
+    }
+    if (evidence.input_identity_baseline_available &&
+        evidence.input_regular_file) {
+        printf("\"sizeMatchesPreflight\":%s,",
+               evidence.input_identity_expected_bytes == evidence.input_file_bytes
+                   ? "true" : "false");
+    } else {
+        printf("\"sizeMatchesPreflight\":null,");
+    }
+    if (evidence.input_identity_stability_checked) {
+        printf("\"stableThroughProcessing\":%s},",
+               evidence.input_identity_stable_through_processing
+                   ? "true" : "false");
+    } else {
+        printf("\"stableThroughProcessing\":null},");
+    }
+}
+
 static void PrintEvidenceJson(const char *src_path, const char *dst_path,
                               const SandboxResult& result, const TiffEvidence& evidence,
                               bool qa_flags)
@@ -2261,6 +2544,7 @@ static void PrintEvidenceJson(const char *src_path, const char *dst_path,
     } else {
         printf("\"output\":null,");
     }
+    PrintInputIdentityJson(evidence);
     printf("\"mode\":\"%s\",", ModeName(OutputMode::EvidenceJson));
     printf("\"outcome\":\"%s\",", OutcomeName(result));
     printf("\"tiff\":{");
@@ -2479,6 +2763,7 @@ static void PrintEvidenceJson(const char *src_path, const char *dst_path,
            "\"extractionSetBytesStaged\":%llu,"
            "\"extractionSetBytesPublished\":%llu,"
            "\"timingMicroseconds\":{"
+           "\"inputHash\":%llu,"
            "\"fieldAnalysis\":%llu,\"staging\":%llu,"
            "\"tiffTraversal\":%llu,\"publication\":%llu,"
            "\"iccOpen\":%llu,\"tagLoad\":%llu,\"validation\":%llu,"
@@ -2492,6 +2777,7 @@ static void PrintEvidenceJson(const char *src_path, const char *dst_path,
            static_cast<unsigned long long>(evidence.selected_bytes_published),
            static_cast<unsigned long long>(evidence.extraction_bytes_staged),
            static_cast<unsigned long long>(evidence.extraction_bytes_published),
+           static_cast<unsigned long long>(evidence.input_hash_microseconds),
            static_cast<unsigned long long>(evidence.field_analysis_microseconds),
            static_cast<unsigned long long>(evidence.stage_microseconds),
            static_cast<unsigned long long>(evidence.traversal_microseconds),
@@ -2522,6 +2808,7 @@ static void PrintPreflightEvidenceJson(const char *src_path, const char *dst_pat
     evidence.validation_status = -1;
     evidence.extract_all_requested = extract_all;
     evidence.extraction_byte_limit = extract_all ? ExtractionSetLimit() : 0;
+    evidence.input_identity_byte_limit = InputIdentityLimit();
     SandboxResult result = {};
     result.exit_code = exit_code;
     PrintEvidenceJson(src_path ? src_path : "", dst_path, result, evidence, qa_flags);
@@ -2651,6 +2938,7 @@ int main(int argc, char *argv[])
     evidence->validation_status = -1;
     evidence->extract_all_requested = extract_all;
     evidence->extraction_byte_limit = extract_all ? ExtractionSetLimit() : 0;
+    evidence->input_identity_byte_limit = InputIdentityLimit();
     struct stat input_stat;
     if (stat(resolved_src, &input_stat) == 0 && S_ISREG(input_stat.st_mode) &&
         input_stat.st_size >= 0) {
@@ -2688,7 +2976,13 @@ int main(int argc, char *argv[])
         int status = 0;
         {
             ScopedMicrosecondTimer timer(&evidence->total_microseconds);
+            {
+                ScopedMicrosecondTimer hash_timer(
+                    &evidence->input_hash_microseconds);
+                CaptureInputIdentity(resolved_src, evidence);
+            }
             status = DumpTiff(resolved_src, dst_path, extract_all, mode, evidence);
+            VerifyInputIdentityStability(resolved_src, evidence);
         }
         struct rusage usage;
         if (getrusage(RUSAGE_SELF, &usage) == 0) {
