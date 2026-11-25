@@ -110,7 +110,7 @@ elif $exiftool_mode; then
         [[ $1 == -b && $2 == -ICC_Profile && $3 == -w! &&
            $4 == %d/extracted.icc && $5 == @INPUT0@ ]] ||
         fail "contained ExifTool mode requires: -b -ICC_Profile -w! %d/extracted.icc @INPUT0@"
-    file_size_limit=$MAX_OUTPUT_BYTES
+    file_size_limit=$MAX_TIFF_ICC_OUTPUT_BYTES
 else
     case "$tool_name" in
         iccDumpProfile|iccPawgReport|iccToXml|iccFromXml|iccToJson|iccFromJson|iccRoundTrip|iccProfilePlot|iccApplyNamedCmm|iccApplyProfiles|iccApplySearch|iccApplyToLink|iccFromCube|iccV5DspObsToV4Dsp|iccPngDump|iccTiffDump|iccJpegDump|iccHeifDump|iccTiffDump_unsafe|iccJpegDump_unsafe|iccToXml_unsafe|iccFromXml_unsafe|iccToJson_unsafe|iccFromJson_unsafe|icc_*_fuzzer) ;;
@@ -297,7 +297,7 @@ case "$unit_result" in
         ;;
 esac
 
-if $gzip_mode && ((exit_code == 153)); then
+if ((exit_code == 153)); then
     signal_number=25
     resource_limited=true
 fi
@@ -325,8 +325,8 @@ if $exiftool_mode && ((exit_code == 0)) && [ -e "$evidence_dir/extracted.icc" ];
     [ -f "$extracted_profile" ] && [ ! -L "$extracted_profile" ] ||
         fail "contained ExifTool produced a non-regular extraction artifact"
     extracted_size=$(stat -Lc '%s' -- "$extracted_profile")
-    ((extracted_size <= MAX_OUTPUT_BYTES)) ||
-        fail "contained ExifTool profile exceeds 64 MiB"
+    ((extracted_size <= MAX_TIFF_ICC_OUTPUT_BYTES)) ||
+        fail "contained ExifTool profile exceeds 640 MiB"
     extracted_digest=$(sha256sum -- "$extracted_profile")
     extracted_digest=${extracted_digest%% *}
     extracted_profile_json=$(jq -cn \

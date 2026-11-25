@@ -101,7 +101,8 @@ including profiles attached to non-top-level items. Native `iccTiffDump` and
 When a TIFF-family/vendor RAW file cannot be opened by libtiff, or an
 independent metadata implementation is useful, use the launcher's fixed
 ExifTool extraction as a fallback cross-check. It has one input and one fixed
-scratch artifact, and cannot select arbitrary tags or paths:
+scratch artifact, cannot select arbitrary tags or paths, and permits an ICC
+artifact up to the same 640 MiB ceiling as the TIFF extractors:
 
 ```bash
 .github/scripts/icc-hostile-input-runner.sh --input carrier.raw \
@@ -109,8 +110,10 @@ scratch artifact, and cannot select arbitrary tags or paths:
   -b -ICC_Profile -w! %d/extracted.icc @INPUT0@
 ```
 
-An absent `extractedProfile` means this cross-check found no extractable ICC
-profile; it does not convert DNG colour matrices or vendor metadata into ICC.
+Only when ExifTool exits zero without a timeout, signal, or resource limit does
+an absent `extractedProfile` mean this cross-check found no extractable ICC
+profile. On any other outcome, report the extraction attempt as inconclusive.
+The fallback does not convert DNG colour matrices or vendor metadata into ICC.
 If it extracts bytes, pass `extractedProfile.path` to iccDEV in a new contained
 invocation.
 Use `colorbleed_tools/qa-roundtrip-colorbleed.sh` for the full ICC -> XML/JSON

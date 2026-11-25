@@ -70,6 +70,7 @@ staging, resource, or publication failure publishes none of the set.
 Usage:
   iccTiffDump_unsafe [options] input.tif [embedded.icc]
   iccTiffDump_unsafe [options] --extract-all output-dir input.tif
+  iccTiffDump_unsafe [options] --extract-all=output-dir input.tif
   iccTiffDump_unsafe --help | --version
 ```
 
@@ -83,19 +84,26 @@ directory offset, and the complete field SHA-256. Repeated profile bytes remain
 separate files so directory provenance is not lost.
 
 Options may appear before or after positional paths. `--` ends option parsing
-for a dash-prefixed path. Exactly one of `--verbose`, `--summary`, and
-`--evidence-json` may be supplied. `--qa-flags` requires `--evidence-json`.
+for a dash-prefixed positional path. Use `--extract-all=-output-dir` for a
+dash-prefixed extraction directory. Exactly one of `--verbose`, `--summary`,
+and `--evidence-json` may be supplied. `--qa-flags` requires
+`--evidence-json`.
 Repeated modes and flags, unknown options, missing option values, missing input,
 and excess positional arguments return exit 64 with a specific diagnostic on
 stderr. `--help` and `--version` must be used alone and write to stdout.
 
-The default `--verbose` mode emits escaped TIFF metadata and a bounded ICC tag
-dump. `--summary` prints one compact result line. `--evidence-json` reserves
-stdout for one `colorbleed-tiff-evidence/v1` object and sends diagnostic text
-to stderr. Add `--qa-flags` to JSON mode to record that no image pixels were
-decoded, whether the complete bounded directory graph was inspected, and
-whether traversal limits or cyclic references were observed. Automation must
-use the JSON mode instead of scraping presentation text.
+The default `--verbose` mode retains the native `iccTiffDump` report shape for
+each visited directory: the `Tiff Image Dump` banner, filename and directory,
+libtiff metadata caveat, container/layout/codec, geometry, sample model,
+resolution, compression, and `Profile:` result. ColorBleed adds directory kind,
+IFD offset, depth and parentage, SubIFD references, escaped description text,
+and byte-level ICC length and SHA-256 evidence. It then emits the bounded ICC
+tag dump. `--summary` prints one compact result line. `--evidence-json`
+reserves stdout for one `colorbleed-tiff-evidence/v1` object and sends
+diagnostic text to stderr. Add `--qa-flags` to JSON mode to record that no
+image pixels were decoded, whether the complete bounded directory graph was
+inspected, and whether traversal limits or cyclic references were observed.
+Automation must use the JSON mode instead of scraping presentation text.
 The verbose sandbox box labels non-crash exits 1-127 as soft failures. When an
 escaped input path does not fit in the box, the complete path follows it on a
 separate stderr line.

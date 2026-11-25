@@ -46,6 +46,7 @@ static constexpr unsigned int kMaxLibTiffMessages = 20;
 static constexpr unsigned int kMaxReportedTags = 256;
 static constexpr unsigned int kNoArtifact = UINT_MAX;
 static constexpr size_t kExtractionArtifactFilenameBytes = 160;
+static constexpr char kExtractAllEquals[] = "--extract-all=";
 
 #ifndef RENAME_NOREPLACE
 #define RENAME_NOREPLACE (1 << 0)
@@ -399,18 +400,20 @@ static void PrintUsage(FILE *stream)
     fprintf(stream, "Usage:\n");
     fprintf(stream, "  iccTiffDump_unsafe [options] input.tif [embedded.icc]\n");
     fprintf(stream, "  iccTiffDump_unsafe [options] --extract-all output-dir input.tif\n");
+    fprintf(stream, "  iccTiffDump_unsafe [options] --extract-all=output-dir input.tif\n");
     fprintf(stream, "  iccTiffDump_unsafe --help | --version\n");
     fprintf(stream, "Options:\n");
     fprintf(stream, "  --verbose       Full escaped TIFF directory and ICC tag dump (default).\n");
     fprintf(stream, "  --summary       Compact human-readable phase and result output.\n");
     fprintf(stream, "  --evidence-json Emit one JSON evidence object on stdout.\n");
     fprintf(stream, "  --qa-flags      Add QA flags; requires --evidence-json.\n");
-    fprintf(stream, "  --extract-all DIR\n");
+    fprintf(stream, "  --extract-all DIR, --extract-all=DIR\n");
     fprintf(stream, "                  Atomically publish every visited ICC field in DIR.\n");
-    fprintf(stream, "  --              End option parsing for dash-prefixed paths.\n");
+    fprintf(stream, "  --              End option parsing for dash-prefixed positional paths.\n");
     fprintf(stream, "  -h, --help      Show this help and exit.\n");
     fprintf(stream, "  --version       Show linked component versions and exit.\n");
     fprintf(stream, "Options may precede or follow positional paths until '--'.\n");
+    fprintf(stream, "Use --extract-all=-DIR for a dash-prefixed extraction directory.\n");
     fprintf(stream, "Positional embedded.icc and --extract-all are mutually exclusive.\n");
 }
 
@@ -1123,37 +1126,189 @@ static void TiffWarningHandler(const char *module, const char *format, va_list a
     TiffMessage(false, module, format, args);
 }
 
-static void PrintEscapedTiffDirectory(TIFF *tiff,
-                                      const TiffDirectoryEvidence& directory)
+static const char *PlanarName(uint16_t value)
+{
+    switch (value) {
+        case PLANARCONFIG_CONTIG: return "Interleaved samples";
+        case PLANARCONFIG_SEPARATE: return "Samples in separate planes";
+        default: return "Unknown";
+    }
+}
+
+static const char *SampleFormatName(uint16_t value)
+{
+    switch (value) {
+        case SAMPLEFORMAT_UINT: return "unsigned integer";
+        case SAMPLEFORMAT_INT: return "signed integer";
+        case SAMPLEFORMAT_IEEEFP: return "floating point";
+        case SAMPLEFORMAT_VOID: return "undefined";
+        case SAMPLEFORMAT_COMPLEXINT: return "complex signed integer";
+        case SAMPLEFORMAT_COMPLEXIEEEFP: return "complex floating point";
+        default: return "unknown sample format";
+    }
+}
+
+static const char *PhotometricName(uint16_t value)
+{
+    switch (value) {
+        case PHOTOMETRIC_MINISWHITE: return "Min Is White";
+        case PHOTOMETRIC_MINISBLACK: return "Min Is Black";
+        case PHOTOMETRIC_RGB: return "RGB";
+        case PHOTOMETRIC_PALETTE: return "Palette";
+        case PHOTOMETRIC_MASK: return "Transparency Mask";
+        case PHOTOMETRIC_SEPARATED: return "Separated";
+        case PHOTOMETRIC_YCBCR: return "YCbCr";
+        case PHOTOMETRIC_CIELAB: return "CIELab";
+        case PHOTOMETRIC_ICCLAB: return "ICCLab";
+        case PHOTOMETRIC_ITULAB: return "ITU Lab";
+        case PHOTOMETRIC_LOGL: return "LogL";
+        case PHOTOMETRIC_LOGLUV: return "LogLuv";
+        default: return nullptr;
+    }
+}
+
+static const char *CompressionName(uint16_t value)
+{
+    switch (value) {
+        case COMPRESSION_NONE: return "None";
+        case COMPRESSION_CCITTRLE: return "CCITT RLE";
+        case COMPRESSION_CCITTFAX3: return "CCITT Group 3";
+        case COMPRESSION_CCITTFAX4: return "CCITT Group 4";
+        case COMPRESSION_LZW: return "LZW";
+        case COMPRESSION_JPEG: return "JPEG";
+        case COMPRESSION_ADOBE_DEFLATE: return "Deflate";
+        case COMPRESSION_DEFLATE: return "Deflate";
+        case COMPRESSION_PACKBITS: return "PackBits";
+        default: return nullptr;
+    }
+}
+
+static const char *ResolutionUnitName(uint16_t value)
+{
+    switch (value) {
+        case RESUNIT_NONE: return "(relative, no absolute unit)";
+        case RESUNIT_INCH: return "pixels per/inch";
+        case RESUNIT_CENTIMETER: return "pixels per/centimeter";
+        default: return "pixels per/unrecognized unit";
+    }
+}
+
+static uint64_t BytesPerLine(const TiffDirectoryEvidence& directory)
+{
+    if (!directory.width || !directory.bits_per_sample ||
+        !directory.samples_per_pixel) {
+        return 0;
+    }
+    uint64_t bits = static_cast<uint64_t>(directory.width) *
+                    directory.bits_per_sample * directory.samples_per_pixel;
+    return bits / 8 + (bits % 8 ? 1 : 0);
+}
+
+static void PrintTiffDirectoryReport(TIFF *tiff,
+                                     const TiffDirectoryEvidence& directory,
+                                     const TiffEvidence& evidence)
 {
     char *description = nullptr;
+    const char *filename = TIFFFileName(tiff);
+    const char *photometric = PhotometricName(directory.photometric);
+    const char *compression = CompressionName(directory.compression);
+    uint64_t bytes_per_line = BytesPerLine(directory);
 
-    printf("TIFF %s at offset 0x%llx depth=%u\n",
-           DirectoryKindName(directory),
-           static_cast<unsigned long long>(directory.offset), directory.depth);
-    printf("  Image Width: %u Image Length: %u Pixels: %llu\n",
-           directory.width, directory.height,
-           static_cast<unsigned long long>(directory.pixel_count));
-    printf("  Layout: %s Blocks: %llu\n", LayoutName(directory),
-           static_cast<unsigned long long>(directory.block_count));
+    printf("-------------------->Tiff Image Dump<---------------------------\n");
+    printf("Filename:          %s\n",
+           icSanitizeConsoleText(filename ? filename : "").c_str());
+    printf("Directory:         %u\n", directory.ordinal);
+    printf("Directory kind:    %s\n", DirectoryKindName(directory));
+    printf("IFD offset:        0x%llx\n",
+           static_cast<unsigned long long>(directory.offset));
+    printf("IFD depth:         %u\n", directory.depth);
+    if (directory.parent_directory == UINT_MAX) {
+        printf("Parent directory:  None\n");
+    } else {
+        printf("Parent directory:  %u\n", directory.parent_directory);
+    }
+    printf("Metadata:          libtiff interpretation (not a TIFF validity check)\n");
+    printf("Container:         %s\n", evidence.big_tiff ? "BigTIFF" : "TIFF");
+    printf("Layout:            %s\n", directory.is_tiled ? "Tiled" : "Stripped");
     if (directory.is_tiled) {
-        printf("  Tile Width: %u Tile Length: %u\n",
+        printf("Tile size:         %u x %u\n",
                directory.tile_width, directory.tile_height);
     } else {
-        printf("  Rows/Strip: %u\n", directory.rows_per_strip);
+        printf("RowsPerStrip:      %u\n", directory.rows_per_strip);
     }
-    printf("  Bits/Sample: %u\n", directory.bits_per_sample);
-    printf("  Compression: %u (codec %s)\n", directory.compression,
-           directory.codec_available ? "available" : "unavailable");
-    printf("  Photometric: %u\n", directory.photometric);
-    printf("  Samples/Pixel: %u\n", directory.samples_per_pixel);
-    printf("  Planar Configuration: %u\n", directory.planar_config);
-    printf("  Sample Format: %u Orientation: %u\n",
-           directory.sample_format, directory.orientation);
-    printf("  SubIFD References: %u\n", directory.subifd_references);
+    printf("Block count:       %llu\n",
+           static_cast<unsigned long long>(directory.block_count));
+    printf("Codec available:   %s (not a pixel decode check)\n",
+           directory.codec_available ? "yes" : "no");
+    if ((directory.resolution_unit == RESUNIT_INCH ||
+         directory.resolution_unit == RESUNIT_CENTIMETER) &&
+        std::isfinite(directory.x_resolution) && directory.x_resolution > 0.0f &&
+        std::isfinite(directory.y_resolution) && directory.y_resolution > 0.0f) {
+        double width_inches = directory.width / directory.x_resolution;
+        double height_inches = directory.height / directory.y_resolution;
+        if (directory.resolution_unit == RESUNIT_CENTIMETER) {
+            width_inches /= 2.54;
+            height_inches /= 2.54;
+        }
+        printf("Size:              (%u x %u) pixels, (%.2f\" x %.2f\")\n",
+               directory.width, directory.height, width_inches, height_inches);
+    } else {
+        printf("Size:              (%u x %u) pixels\n",
+               directory.width, directory.height);
+    }
+    printf("Planar:            %s\n", PlanarName(directory.planar_config));
+    printf("BitsPerSample:     %u (%s)\n", directory.bits_per_sample,
+           SampleFormatName(directory.sample_format));
+    printf("SamplesPerPixel:   %u\n", directory.samples_per_pixel);
+    if (photometric) {
+        printf("Photometric:       %s\n", photometric);
+    } else {
+        printf("Photometric:       Unknown (%u)\n", directory.photometric);
+    }
+    if (bytes_per_line) {
+        printf("BytesPerLine:      %llu\n",
+               static_cast<unsigned long long>(bytes_per_line));
+    } else {
+        printf("BytesPerLine:      unavailable (unsupported pixel geometry)\n");
+    }
+    printf("Resolution:        (%f x %f) %s\n",
+           directory.x_resolution, directory.y_resolution,
+           ResolutionUnitName(directory.resolution_unit));
+    if (compression) {
+        printf("Compression:       %s\n", compression);
+    } else {
+        printf("Compression:       Unknown (%u)\n", directory.compression);
+    }
+    printf("Orientation:       %u\n", directory.orientation);
+    printf("SubIFD references: %u\n", directory.subifd_references);
+    if (evidence.libtiff_warnings || evidence.libtiff_errors) {
+        printf("TIFF diagnostics:  %u warning(s), %u error(s); see stderr\n",
+               evidence.libtiff_warnings, evidence.libtiff_errors);
+        printf("Metadata caveat:   libtiff may have ignored or repaired stored fields; "
+               "reported values are not a raw IFD dump\n");
+    }
     if (TIFFGetField(tiff, TIFFTAG_IMAGEDESCRIPTION, &description) == 1 && description) {
-        printf("  ImageDescription: %s\n", icSanitizeConsoleText(description).c_str());
+        printf("ImageDescription:  %s\n", icSanitizeConsoleText(description).c_str());
     }
+    if (!directory.has_icc) {
+        printf("Profile:           None\n");
+        return;
+    }
+
+    printf("Profile:           Embedded\n");
+    printf("Profile bytes:     %u\n", directory.icc_bytes);
+    printf("Profile SHA-256:   %s\n",
+           directory.icc_sha256[0] ? directory.icc_sha256 : "not-computed");
+    if (directory.icc_header_declared_available) {
+        printf("Header size:       %u\n", directory.icc_header_declared_bytes);
+    } else {
+        printf("Header size:       unavailable\n");
+    }
+    printf("Analysis bytes:    %u\n", directory.icc_declared_profile_bytes);
+    printf("Trailing bytes:    %u\n", directory.icc_trailing_bytes);
+    printf("Length status:     %s%s\n",
+           IccLengthStatusName(directory.icc_length_status),
+           directory.icc_too_large ? " (over limit)" : "");
 }
 
 static void ClearTemporaryEvidence(TiffEvidence *evidence)
@@ -1755,12 +1910,6 @@ static void QueueSubIfds(const TiffDirectoryEvidence& directory,
     if (!offsets || !directory.subifd_references) {
         return;
     }
-    if (directory.depth >= kMaxSubIfdDepth) {
-        evidence->depth_limit_reached = true;
-        evidence->subifd_traversal_complete = false;
-        return;
-    }
-
     for (unsigned int i = 0; i < directory.subifd_references; i++) {
         uint64_t offset = static_cast<uint64_t>(offsets[i]);
         if (!offset) {
@@ -1773,6 +1922,13 @@ static void QueueSubIfds(const TiffDirectoryEvidence& directory,
         }
         if (OffsetVisited(*evidence, offset) || OffsetQueued(pending, offset)) {
             evidence->duplicate_offset_references++;
+            continue;
+        }
+        // A cycle or duplicate at the depth boundary needs no traversal.  Only
+        // a novel descendant consumes another level and makes the graph bounded.
+        if (directory.depth >= kMaxSubIfdDepth) {
+            evidence->depth_limit_reached = true;
+            evidence->subifd_traversal_complete = false;
             continue;
         }
         if (pending.size() == kMaxDirectories) {
@@ -1923,26 +2079,8 @@ static int InspectCurrentDirectory(TIFF *tiff, bool is_subifd,
     }
 
     if (mode == OutputMode::Verbose) {
-        printf("\n[TIFF] Directory %u (%s)\n", ordinal, DirectoryKindName(directory));
-        PrintEscapedTiffDirectory(tiff, directory);
-        if (directory.has_icc) {
-            printf("[TIFF] Directory %u ICC field: carrier=%u bytes sha256=%s "
-                   "header_declared=",
-                   ordinal, directory.icc_bytes,
-                   directory.icc_sha256[0] ? directory.icc_sha256 : "not-computed");
-            if (directory.icc_header_declared_available) {
-                printf("%u", directory.icc_header_declared_bytes);
-            } else {
-                printf("unavailable");
-            }
-            printf(" bounded_declared=%u trailing=%u length_status=%s%s\n",
-                   directory.icc_declared_profile_bytes,
-                   directory.icc_trailing_bytes,
-                   IccLengthStatusName(directory.icc_length_status),
-                   directory.icc_too_large ? " (over limit)" : "");
-        } else {
-            printf("[TIFF] Directory %u ICC field: none\n", ordinal);
-        }
+        printf("\n");
+        PrintTiffDirectoryReport(tiff, directory, *evidence);
     }
 
     QueueSubIfds(directory, subifd_offsets, pending, evidence);
@@ -2931,6 +3069,18 @@ int main(int argc, char *argv[])
                 return UsageError("option '--qa-flags' specified more than once");
             }
             qa_flags = true;
+            continue;
+        }
+        if (!strncmp(arg, kExtractAllEquals, sizeof(kExtractAllEquals) - 1)) {
+            if (extract_all) {
+                return UsageError("option '--extract-all' specified more than once");
+            }
+            const char *value = arg + sizeof(kExtractAllEquals) - 1;
+            if (!value[0]) {
+                return UsageError("option '--extract-all' requires a non-empty output directory");
+            }
+            extract_all = true;
+            extract_all_path = value;
             continue;
         }
         if (!strcmp(arg, "--extract-all")) {
