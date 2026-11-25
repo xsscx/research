@@ -621,28 +621,26 @@ static bool InputIdentityStatMatches(const struct stat& value,
         StatCtimeNanoseconds(value) == evidence.input_identity_ctime_nanoseconds;
 }
 
-static void CaptureInputIdentity(const char *path, TiffEvidence *evidence)
+static int OpenAndCaptureInputIdentity(const char *path, TiffEvidence *evidence)
 {
     if (!path || !evidence) {
-        return;
+        return -1;
     }
 
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) {
         evidence->input_identity_status = InputIdentityStatus::OpenFailed;
-        return;
+        return -1;
     }
 
     struct stat before;
     if (fstat(fd, &before) != 0) {
         evidence->input_identity_status = InputIdentityStatus::StatFailed;
-        close(fd);
-        return;
+        return fd;
     }
     if (!S_ISREG(before.st_mode) || before.st_size < 0) {
         evidence->input_identity_status = InputIdentityStatus::NotRegular;
-        close(fd);
-        return;
+        return fd;
     }
 
     evidence->input_identity_baseline_available = true;
@@ -657,16 +655,14 @@ static void CaptureInputIdentity(const char *path, TiffEvidence *evidence)
     if (evidence->input_identity_expected_bytes >
         evidence->input_identity_byte_limit) {
         evidence->input_identity_status = InputIdentityStatus::SizeLimitExceeded;
-        close(fd);
-        return;
+        return fd;
     }
 
     EVP_MD_CTX *context = EVP_MD_CTX_new();
     if (!context || EVP_DigestInit_ex(context, EVP_sha256(), nullptr) != 1) {
         evidence->input_identity_status = InputIdentityStatus::DigestFailed;
         EVP_MD_CTX_free(context);
-        close(fd);
-        return;
+        return fd;
     }
 
     std::vector<unsigned char> buffer(1024 * 1024);
@@ -703,21 +699,22 @@ static void CaptureInputIdentity(const char *path, TiffEvidence *evidence)
 
     struct stat after;
     bool after_available = fstat(fd, &after) == 0;
-    close(fd);
+    bool rewound = lseek(fd, 0, SEEK_SET) == 0;
 
     if (read_failed) {
         evidence->input_identity_status = InputIdentityStatus::ReadFailed;
-        return;
+        return fd;
     }
     if (digest_failed || digest_size != SHA256_DIGEST_LENGTH) {
         evidence->input_identity_status = InputIdentityStatus::DigestFailed;
-        return;
+        return fd;
     }
-    if (!after_available || !InputIdentityStatMatches(after, *evidence) ||
+    if (!rewound || !after_available ||
+        !InputIdentityStatMatches(after, *evidence) ||
         evidence->input_identity_bytes_hashed !=
             evidence->input_identity_expected_bytes) {
         evidence->input_identity_status = InputIdentityStatus::ChangedDuringHash;
-        return;
+        return fd;
     }
 
     static const char hex[] = "0123456789abcdef";
@@ -727,19 +724,20 @@ static void CaptureInputIdentity(const char *path, TiffEvidence *evidence)
     }
     evidence->input_sha256[SHA256_DIGEST_LENGTH * 2] = '\0';
     evidence->input_identity_status = InputIdentityStatus::Complete;
+    return fd;
 }
 
-static void VerifyInputIdentityStability(const char *path,
+static void VerifyInputIdentityStability(int fd,
                                          TiffEvidence *evidence)
 {
-    if (!path || !evidence ||
+    if (fd < 0 || !evidence ||
         evidence->input_identity_status != InputIdentityStatus::Complete) {
         return;
     }
     evidence->input_identity_stability_checked = true;
     struct stat current;
     evidence->input_identity_stable_through_processing =
-        stat(path, &current) == 0 &&
+        fstat(fd, &current) == 0 &&
         InputIdentityStatMatches(current, *evidence);
 }
 
@@ -1895,7 +1893,7 @@ static int InspectCurrentDirectory(TIFF *tiff, bool is_subifd,
     return 0;
 }
 
-static int DumpTiff(const char *src_path, const char *dst_path,
+static int DumpTiff(int input_fd, const char *src_path, const char *dst_path,
                     bool extract_all, OutputMode mode, TiffEvidence *evidence)
 {
     ScopedMicrosecondTimer traversal_timer(&evidence->traversal_microseconds);
@@ -1905,7 +1903,9 @@ static int DumpTiff(const char *src_path, const char *dst_path,
 
     // Keep libtiff's normal Classic TIFF/BigTIFF field handling, but do not
     // memory-map the complete carrier in addition to materializing tag 34675.
-    TIFF *tiff = TIFFOpen(src_path, "rm");
+    TIFF *tiff = input_fd >= 0
+        ? TIFFFdOpen(input_fd, src_path, "rm")
+        : nullptr;
     if (!tiff) {
         fprintf(stderr, "[ColorBleed] ERROR: libtiff could not open '%s'\n",
                 icSanitizeConsoleText(src_path).c_str());
@@ -1924,7 +1924,7 @@ static int DumpTiff(const char *src_path, const char *dst_path,
         uint64_t offset = static_cast<uint64_t>(TIFFCurrentDirOffset(tiff));
         if (OffsetVisited(*evidence, offset)) {
             evidence->cycle_references++;
-            TIFFClose(tiff);
+            TIFFCleanup(tiff);
             fprintf(stderr, "[ColorBleed] ERROR: cycle in main TIFF directory chain\n");
             return 8;
         }
@@ -1932,7 +1932,7 @@ static int DumpTiff(const char *src_path, const char *dst_path,
             tiff, false, UINT_MAX, 0, main_index, mode, dst_path, extract_all,
             staging_failed, pending, evidence);
         if (inspect_status) {
-            TIFFClose(tiff);
+            TIFFCleanup(tiff);
             return inspect_status;
         }
         if (TIFFLastDirectory(tiff)) {
@@ -1941,7 +1941,7 @@ static int DumpTiff(const char *src_path, const char *dst_path,
         }
         if (evidence->directories_read == kMaxDirectories) {
             evidence->directory_limit_reached = true;
-            TIFFClose(tiff);
+            TIFFCleanup(tiff);
             fprintf(stderr, "[ColorBleed] ERROR: TIFF directory cap reached (%u)\n",
                     kMaxDirectories);
             return 8;
@@ -1949,7 +1949,7 @@ static int DumpTiff(const char *src_path, const char *dst_path,
 
         unsigned int errors_before = evidence->libtiff_errors;
         if (TIFFReadDirectory(tiff) != 1) {
-            TIFFClose(tiff);
+            TIFFCleanup(tiff);
             fprintf(stderr, "[ColorBleed] ERROR: failed to read main TIFF directory %u%s\n",
                     main_index + 1, evidence->libtiff_errors > errors_before
                                         ? " after a libtiff error" : "");
@@ -1972,7 +1972,7 @@ static int DumpTiff(const char *src_path, const char *dst_path,
         unsigned int errors_before = evidence->libtiff_errors;
         if (TIFFSetSubDirectory(tiff, static_cast<toff_t>(item.offset)) != 1) {
             evidence->subifd_traversal_complete = false;
-            TIFFClose(tiff);
+            TIFFCleanup(tiff);
             fprintf(stderr, "[ColorBleed] ERROR: failed to read SubIFD at offset %llu%s\n",
                     static_cast<unsigned long long>(item.offset),
                     evidence->libtiff_errors > errors_before
@@ -1983,19 +1983,19 @@ static int DumpTiff(const char *src_path, const char *dst_path,
             tiff, true, item.parent_directory, item.depth, UINT_MAX, mode,
             dst_path, extract_all, staging_failed, pending, evidence);
         if (inspect_status) {
-            TIFFClose(tiff);
+            TIFFCleanup(tiff);
             return inspect_status;
         }
     }
 
     if (!evidence->subifd_traversal_complete || evidence->directory_limit_reached ||
         evidence->depth_limit_reached) {
-        TIFFClose(tiff);
+        TIFFCleanup(tiff);
         fprintf(stderr, "[ColorBleed] ERROR: incomplete bounded TIFF directory graph\n");
         return 8;
     }
     evidence->graph_complete = evidence->main_chain_complete;
-    TIFFClose(tiff);
+    TIFFCleanup(tiff);
     traversal_timer.Stop();
 
     if (mode == OutputMode::Verbose) {
@@ -2974,15 +2974,20 @@ int main(int argc, char *argv[])
     const char *dst_path = safe_dst.empty() ? nullptr : safe_dst.c_str();
     SandboxResult result = RunSandboxed([&]() -> int {
         int status = 0;
+        int input_fd = -1;
         {
             ScopedMicrosecondTimer timer(&evidence->total_microseconds);
             {
                 ScopedMicrosecondTimer hash_timer(
                     &evidence->input_hash_microseconds);
-                CaptureInputIdentity(resolved_src, evidence);
+                input_fd = OpenAndCaptureInputIdentity(resolved_src, evidence);
             }
-            status = DumpTiff(resolved_src, dst_path, extract_all, mode, evidence);
-            VerifyInputIdentityStability(resolved_src, evidence);
+            status = DumpTiff(input_fd, resolved_src, dst_path, extract_all,
+                              mode, evidence);
+            VerifyInputIdentityStability(input_fd, evidence);
+            if (input_fd >= 0) {
+                close(input_fd);
+            }
         }
         struct rusage usage;
         if (getrusage(RUSAGE_SELF, &usage) == 0) {

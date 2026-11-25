@@ -8,6 +8,7 @@ REPO_ROOT=$(cd -P -- "$SCRIPT_DIR/../.." && pwd)
 readonly REPO_ROOT
 readonly MAX_INPUT_BYTES=$((640 * 1024 * 1024))
 readonly MAX_OUTPUT_BYTES=$((64 * 1024 * 1024))
+readonly MAX_TIFF_ICC_OUTPUT_BYTES=$((640 * 1024 * 1024))
 readonly MAX_DECOMPRESSED_BYTES=$((640 * 1024 * 1024))
 readonly MEMORY_MAX_BYTES=$((4 * 1024 * 1024 * 1024))
 readonly WALL_SECONDS=45
@@ -115,7 +116,14 @@ else
         iccDumpProfile|iccPawgReport|iccToXml|iccFromXml|iccToJson|iccFromJson|iccRoundTrip|iccProfilePlot|iccApplyNamedCmm|iccApplyProfiles|iccApplySearch|iccApplyToLink|iccFromCube|iccV5DspObsToV4Dsp|iccPngDump|iccTiffDump|iccJpegDump|iccHeifDump|iccTiffDump_unsafe|iccJpegDump_unsafe|iccToXml_unsafe|iccFromXml_unsafe|iccToJson_unsafe|iccFromJson_unsafe|icc_*_fuzzer) ;;
         *) fail "tool is not on the hostile-input allowlist: $tool_name" ;;
     esac
-    file_size_limit=$MAX_OUTPUT_BYTES
+    case "$tool_name" in
+        iccTiffDump|iccTiffDump_unsafe)
+            file_size_limit=$MAX_TIFF_ICC_OUTPUT_BYTES
+            ;;
+        *)
+            file_size_limit=$MAX_OUTPUT_BYTES
+            ;;
+    esac
 fi
 
 evidence_dir=$(mktemp -d /tmp/icc-hostile-evidence.XXXXXX)
@@ -179,6 +187,16 @@ for raw_arg in "$@"; do
         fail "unresolved runner token in argument: $raw_arg"
     tool_args+=("$resolved_arg")
 done
+
+if [[ $tool_name == iccHeifDump ]]; then
+    for resolved_arg in "${tool_args[@]}"; do
+        if [[ $resolved_arg == "$evidence_dir/heif-profiles" ]]; then
+            mkdir -- "$resolved_arg"
+            chmod 0770 "$resolved_arg"
+            break
+        fi
+    done
+fi
 
 declare -a bwrap_args=(
     --die-with-parent

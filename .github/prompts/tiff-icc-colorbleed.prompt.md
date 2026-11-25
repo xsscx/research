@@ -30,6 +30,8 @@ and preserves the raw TIFF ICC field before profile validation. Native
 `iccTiffDump` reports SubIFD offsets but does not recursively follow them. The
 ColorBleed result may support a bounded whole-graph claim only when
 `tiff.graphComplete=true`; otherwise report the exact traversal limit or error.
+The runner grants `iccTiffDump_unsafe` and native `iccTiffDump` a 640 MiB
+per-file output limit so expected large ICC fields can be preserved.
 
 Interpret exit 6 as a validation finding with a preserved artifact. Treat exit
 86 as a strict sanitizer finding before applying the generic 1-127 soft-failure

@@ -151,11 +151,12 @@ colorbleed_tools/iccTiffDump_unsafe --evidence-json --qa-flags \
 # Sandboxed JPEG APP2 inspection and byte-exact ICC extraction
 colorbleed_tools/iccJpegDump_unsafe --forensic <input.jpg> /tmp/embedded.icc
 
-# Native PNG iCCP extraction
-iccDEV/Build/Tools/IccPngDump/iccPngDump <input.png> /tmp/embedded.icc
+# Native PNG iCCP extraction to the runner's persistent evidence directory
+iccDEV/Build/Tools/IccPngDump/iccPngDump <input.png> @SCRATCH@/embedded.icc
 
-# Native HEIF/HEIC/AVIF extraction into an existing empty scratch directory
-iccDEV/Build/Tools/IccHeifDump/iccHeifDump <input.heic> /tmp/heif-profiles
+# Native HEIF/HEIC/AVIF extraction; the runner creates this empty directory
+iccDEV/Build/Tools/IccHeifDump/iccHeifDump \
+  <input.heic> @SCRATCH@/heif-profiles
 
 # XML/JSON representation checks
 iccDEV/Build/Tools/IccToXml/IccToXml <profile.icc> /tmp/profile.xml

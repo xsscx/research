@@ -92,16 +92,18 @@ completion, ICC open and recursive-tag-load states, validation status, libtiff
 warning/error counts, and the final sandbox result. Cyclic and duplicate
 references are counted and never followed twice.
 
-The additive `inputIdentity` object hashes the complete resolved regular TIFF
-file with SHA-256 before libtiff traversal. It reports status, completion,
-digest, bytes hashed, expected size, device and inode, agreement with the
-preflight size, and whether device, inode, size, modification time, and change
-time remained stable through TIFF and ICC processing. `complete` proves a full
-stable read; consumers that need to bind parser evidence to that snapshot must
-also require `stableThroughProcessing=true`. Open, stat, digest, and read
-failures, non-regular inputs, and changes during hashing are explicit statuses
-and do not reinterpret embedded-field hashes or suppress otherwise recoverable
-extraction. Inputs above the default 8 GiB identity ceiling report
+The additive `inputIdentity` object opens the resolved regular TIFF once and
+hashes that descriptor completely with SHA-256 before libtiff traversal.
+Libtiff parses the same open descriptor, and the final stability check uses
+`fstat` on it rather than reopening the pathname. Evidence reports status,
+completion, digest, bytes hashed, expected size, device and inode, agreement
+with the preflight size, and whether device, inode, size, modification time,
+and change time remained stable through TIFF and ICC processing. `complete`
+proves a full stable read; consumers that need to bind parser evidence to that
+snapshot must also require `stableThroughProcessing=true`. Open, stat, digest,
+and read failures, non-regular inputs, and changes during hashing are explicit
+statuses and do not reinterpret embedded-field hashes or suppress otherwise
+recoverable extraction. Inputs above the default 8 GiB identity ceiling report
 `size-limit-exceeded` and continue without hashing; operators may lower that
 ceiling with `COLORBLEED_MAX_INPUT_HASH_BYTES`.
 
@@ -262,9 +264,10 @@ Extraction stages beside the destination; report-only runs use `TMPDIR` or
 `/tmp` when `TMPDIR` is unset.
 
 Complete-input hashing uses a 1 MiB streaming buffer inside the same CPU, wall,
-and virtual-memory sandbox. Hash failure is additive evidence rather than a new
-tool exit; libtiff retains authority over whether the TIFF itself can be
-opened. Non-regular inputs are not consumed by the identity pass.
+and virtual-memory sandbox. The descriptor remains open for libtiff parsing
+and the final `fstat` stability check. Hash failure is additive evidence rather
+than a new tool exit; libtiff retains authority over whether the TIFF itself
+can be opened. Non-regular inputs are not consumed by the identity pass.
 
 #### TIFF exit and evidence contract
 
