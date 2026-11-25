@@ -158,6 +158,12 @@ timings in monotonic microseconds, child CPU time, and peak resident set size.
 validation. Linux reports `maxResidentSetKb` in KiB. These measurements aid
 debugging and comparative QA; they are not stable benchmark guarantees.
 
+The TIFF reader disables libtiff's whole-file memory mapping. Libtiff still
+owns Classic TIFF and BigTIFF parsing, byte order, field layout, and directory
+traversal, while large out-of-line ICC fields no longer coexist with a mapped
+copy of the complete carrier. The selected field remains staged and hashed in
+full; this is a memory-use optimization, not a different extraction boundary.
+
 With `--qa-flags`, selected-field flags additionally record complete staging,
 raw declared-size agreement, whether the declared size is structurally usable,
 trailing carrier data, hash completion, ICC header signature validity, and

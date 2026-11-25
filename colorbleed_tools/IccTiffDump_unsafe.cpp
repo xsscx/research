@@ -1033,7 +1033,9 @@ static int DumpTiff(const char *src_path, const char *dst_path,
     TIFFSetErrorHandler(TiffErrorHandler);
     TIFFSetWarningHandler(TiffWarningHandler);
 
-    TIFF *tiff = TIFFOpen(src_path, "r");
+    // Keep libtiff's normal Classic TIFF/BigTIFF field handling, but do not
+    // memory-map the complete carrier in addition to materializing tag 34675.
+    TIFF *tiff = TIFFOpen(src_path, "rm");
     if (!tiff) {
         fprintf(stderr, "[ColorBleed] ERROR: libtiff could not open '%s'\n",
                 icSanitizeConsoleText(src_path).c_str());
