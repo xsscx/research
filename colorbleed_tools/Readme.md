@@ -338,11 +338,19 @@ sudo apt install -y build-essential cmake clang clang-tools \
 
 ## Build
 
+### Current Development Direction
+
+This research repository is code-only. Leave the existing QA and regression
+scripts, generators, fixtures, baselines, and historical results unchanged.
+Do not add, modify, or run regression tests unless the maintainer explicitly
+reverses this direction. The QA material below is retained for provenance, not
+as the current development workflow.
+
 ### Quick Start
 ```
 cd colorbleed_tools
 make setup       # clone vanilla iccDEV, build static libs
-make test        # build tools and run tests
+make             # build the unsafe tools
 ```
 
 ### Unsafe JSON Round Trip
@@ -384,7 +392,11 @@ parser failure with a forensic artifact, not a crash by itself.
 Do not use `-sort` with `iccToJson_unsafe` during ColorBleed QA. The wrapper
 rejects it with exit code 64 until that path is sanitizer-clean.
 
-### XML/JSON/TIFF/Blob QA
+### Existing QA Assets (Historical; Leave Unchanged)
+
+The following commands document the existing suites. Do not run or extend them
+under the current code-only direction.
+
 ```
 ./qa-roundtrip-colorbleed.sh
 ./test-icctiffdump-unsafe.sh
@@ -438,7 +450,7 @@ UBSAN_OPTIONS=print_stacktrace=1:suppressions=$PWD/silence.txt \
 ```
 make setup       # clone iccDEV + build libraries (one-time)
 make             # build unsafe ICC representation, TIFF, and JPEG tools
-make test        # build + run basic tests
+make test        # historical existing test target; do not run currently
 make clean       # remove binaries and test files
 make distclean   # remove everything including iccDEV clone
 make help        # show all targets
@@ -452,9 +464,9 @@ cd research
 cd colorbleed_tools
 git clone https://github.com/InternationalColorConsortium/iccDEV.git
 cd iccDEV && cd Build && cmake Cmake && make -j32
-cd ../../ && make distclean && make setup &&  make -j32 all test
+cd ../../ && make distclean && make setup && make -j32 all
 ...
-[OK] Basic tests complete
+[OK] All unsafe tools built
 ```
 
 ## CI Workflow

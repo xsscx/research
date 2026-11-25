@@ -11,6 +11,14 @@ profile generation, and forensic container analysis.
 Release/debug builds keep the real-world unsafe conversion surface, while the
 default clang build is sanitizer-instrumented for QA and crash attribution.
 
+## Current Maintainer Direction
+
+ColorBleed work in this repository is code-only. Leave existing QA and
+regression scripts, generators, fixtures, baselines, and historical results
+unchanged. Do not add, modify, or run regression tests unless the maintainer
+explicitly reverses this direction in a later request. Historical commands and
+assets below are retained for provenance only.
+
 ## Build
 
 ```bash
@@ -21,7 +29,8 @@ cd colorbleed_tools && make setup && make
 - `make`: compiles `iccToXml_unsafe`, `iccFromXml_unsafe`,
   `iccToJson_unsafe`, `iccFromJson_unsafe`, `iccTiffDump_unsafe`, and
   `iccJpegDump_unsafe`
-- `make qa`: runs the XML/JSON/TIFF/blob round-trip QA and focused JPEG suites
+- `make qa`: historical target for the existing XML/JSON/TIFF/blob and JPEG
+  suites; do not run it under the current code-only direction
 - The TIFF QA fixture is
   `colorbleed_tools/test-data/1x1-rgb8--sRGB_v4_ICC_preference.tiff`. Keep it
   with the owning component so fresh CI checkouts can run byte-exact extraction
@@ -43,9 +52,9 @@ cd colorbleed_tools && make setup && make
    a verified diagnostic binary envelope
 5. **TIFF -> ICC**: Dump TIFF structure and preserve embedded ICC bytes for analysis
 6. **JPEG -> ICC**: Reassemble APP2 chunks and preserve embedded ICC bytes
-7. **Round-trip testing**: ICC -> XML/JSON -> ICC to verify parse/serialize fidelity
+7. **Round-trip tooling**: ICC -> XML/JSON -> ICC representations for analysis
 8. **Crash reproduction**: Run release/debug builds for real-world behavior
-   checks, then sanitizer builds for attribution and regression gates.
+   checks, then sanitizer builds for attribution when separately requested.
 
 ## Usage
 
@@ -106,13 +115,14 @@ an active dependency.
 
 Treat `colorbleed_tools/` as the Linux research and prototyping surface for
 safe, accurate IFD inventory, ICC reporting, and byte-preserving extraction.
-Stabilize the code and complete sufficient local quality-assurance testing here
-before proposing a corresponding change to upstream `iccDEV/`. Research results
-do not establish cross-platform support by themselves. Later upstream work must
-be separately authorized, aligned with the ICC specification, implemented for
-the supported platform paths, and covered by the upstream CTest and regression
-contracts. Keep the local upstream reference checkout unmodified during the
-research phase. Design for real multi- and hyperspectral profile carriers:
+Stabilize the implementation code here before proposing a corresponding change
+to upstream `iccDEV/`. Existing local regression assets remain unchanged and
+are not part of the current workflow. Research results do not establish
+cross-platform support by themselves. Later upstream work must be separately
+authorized and aligned with the ICC specification and supported platform
+paths; its testing contract belongs to that separately authorized upstream
+work. Keep the local upstream reference checkout unmodified during the research
+phase. Design for real multi- and hyperspectral profile carriers:
 multi-megabyte TIFFs are routine and embedded ICC blobs can approach 500 MB.
 Do not substitute a low content-size ceiling for bounded, file-backed handling.
 Use the local `ics/` hybrid packages and the public
@@ -122,8 +132,8 @@ high-channel spectral TIFF and profile-carrier requirements.
 ## Security Considerations
 
 - These tools process UNTRUSTED input - they are attack surface
-- Use release/debug builds for unsanitized behavior checks, and sanitizer builds
-  for finding attribution and regression gates.
+- Use release/debug or sanitizer builds only when separately requested for a
+  specific code investigation; do not treat them as regression gates here.
 - Crashes in these tools indicate real vulnerabilities in iccDEV
 - Sanitizer builds suppress only known-benign STL/libstdc++ template noise in
   `sanitizer-ignorelist.txt` and `silence.txt`. Keep iccDEV parser UB visible
@@ -181,9 +191,9 @@ sanitizer, signal, and timeout state. The extraction is atomically published
 only after graph traversal completes. See the exit table in
 `colorbleed_tools/Readme.md`; check strict sanitizer exit 86 before applying the
 generic 1-127 soft-failure rule.
-Exit 66 means an input path could not be resolved. For `make qa`, first verify
-that the tracked TIFF fixture above is present rather than treating 66 as a
-parser or libtiff failure.
+Exit 66 means an input path could not be resolved. Historical `make qa` results
+required the tracked TIFF fixture above; retain that context without rerunning
+the suite.
 
 Upstream iccDEV `master` commit `3e348201` bounds recursive `ReadTags()` calls
 and preserves raw TIFF ICC bytes before parse and validation failures. The
@@ -192,11 +202,8 @@ profile may therefore be extracted successfully and then exit 5 when recursive
 tag loading is rejected; keep the artifact and treat the status as a soft parser
 failure, not a crash.
 
-Run `colorbleed_tools/test-icctiffdump-unsafe.sh` after TIFF source, sandbox,
-fixture generation, logging, evidence, or exit-contract changes. Generated
-negative fixtures and logs belong in its temporary evidence directory, not the
-repository.
-
-Run `colorbleed_tools/test-iccjpegdump-unsafe.sh` after JPEG source, fixture
-generation, chunk ordering, extraction, or exit-contract changes. Exit 10 is a
-successful forensic recovery with malformed ICC chunk metadata, not a crash.
+Do not run or extend the existing TIFF or JPEG regression suites under the
+current code-only direction. Keep their scripts, generated-fixture contracts,
+and historical logs unchanged as provenance. Exit 10 remains the documented
+successful JPEG forensic recovery state for malformed ICC chunk metadata, not
+a crash.
