@@ -1,6 +1,6 @@
 # CFL - LibFuzzer Harnesses for iccDEV
 
-Last updated: 2026-11-22
+Last updated: 2026-11-25
 
 `cfl/` contains the LibFuzzer side of the iccDEV fuzzing workflow: active
 harnesses, sanitizer builds, dictionaries, and seed material. The default build
@@ -140,6 +140,23 @@ shapes. `cfl/seeds-cfg/` contains the small durable library-coverage inputs that
 `docs/Testing/json-configs/connect-config-complete.json` is the shared
 schema-shaped seed. Validate these contracts with
 `.github/scripts/validate-afl-cfl-config-alignment.sh`.
+
+Address and memory builds automatically link the shared structure-aware ICC
+mutator into the profile harnesses listed by
+`CFL_ICC_PROFILE_MUTATOR_FUZZERS` in `cfl/fuzzers.sh`. The mutator rebuilds
+headers, tag tables, offsets, padding, and declared sizes while preserving any
+optional control trailer after the declared profile. One quarter of LibFuzzer
+custom-mutation calls use `LLVMFuzzerMutate`, so native byte-level mutation
+continues to complement the structured operations. JSON, XML, Cube, and media
+carrier harnesses do not link the profile mutator. TSan remains deterministic
+corpus replay and therefore does not link a mutation engine. The same target
+inventory selects `cfl/icc_profile_binary.dict` at runtime.
+`build.sh` verifies `LLVMFuzzerCustomMutator` in every eligible output, and
+`start.sh` and `fuzz-local.sh` refuse a stale binary that lacks it. `status.sh`
+reports `structured`, `native`, `replay`, or `missing` for each target. During
+an active structured run, LibFuzzer prints `Custom` stages; sustained output
+with only native stages is evidence that the remote binary predates the linked
+mutator and should be rebuilt.
 
 `icc_cfg_fuzzer` is retained as bounded parser and field/value QA, but the
 default `start.sh` and `fuzz-local.sh` schedules exclude it from continuous
@@ -361,6 +378,42 @@ filesystem boundary can turn filesystem latency into misleading slow units.
 Each worker uses unique temporary filenames; do not replace them with a shared
 fixed path.
 
+The launchers expose the full campaign envelope, so an AddressSanitizer A/B
+run does not need a hand-maintained raw LibFuzzer command. These two examples
+match the PAWG and row settings used for long remote runs while retaining safe
+per-process coverage filenames:
+
+```bash
+cd cfl
+./start.sh pawg --time 30000 --timeout 300 --rss 4096 \
+  --max-len 5242880 --jobs 16 --workers 16 \
+  --detect-leaks 1 --install-seeds 0 --reload 1 \
+  --use-counters 1 --use-value-profile 1 \
+  --dictionary icc_recommended.dict --corpus-dir "$PWD/uniq" \
+  --artifact-prefix /mnt/f/artifacts/pawg- \
+  --profraw-dir /mnt/f/artifacts/profraw --tmp-dir /tmp/cfl-pawg
+
+./start.sh applyprofiles-row --time 30000 --timeout 300 --rss 4096 \
+  --max-len 1048576 --jobs 16 --workers 16 \
+  --detect-leaks 0 --install-seeds 0 --reload 1 \
+  --use-counters 1 --use-value-profile 1 \
+  --dictionary icc_dump_fuzzer.dict --corpus-dir "$PWD/uniq" \
+  --artifact-prefix /mnt/f/artifacts/row- \
+  --profraw-dir /mnt/f/artifacts/profraw --tmp-dir /tmp/cfl-row
+```
+
+Use the same options with `fuzz-local.sh` for a sequential foreground test.
+The default dictionary for every structured profile target is
+`icc_profile_binary.dict`; the explicit dictionary options above exist for an
+exact historical A/B arm. `--detect-leaks` sets both LibFuzzer and the default
+ASan environment consistently. Use `--sanitizer-options` only when reproducing
+an intentionally different historical environment. `--install-seeds 0` keeps
+an existing comparison corpus exact; the default `1` installs the repository's
+curated target seeds before launch. A template such as
+`LLVM_PROFILE_FILE=/mnt/f/artifacts/profraw/%m.profraw` is unsafe with 16 jobs:
+module names repeat across processes. The scripts use `%m_%p` and reject an
+exact multi-process `--profile-file` that omits `%p`.
+
 Preserve the originating target when collecting LibFuzzer artifacts. Prefer a
 target-specific directory or prefix, for example
 `-artifact_prefix=/mnt/f/artifacts/roundtrip-`, which produces a name such as
@@ -413,6 +466,9 @@ needed.
 
 ## Triage Rules
 
+- Replay one artifact under a TSan CFL build with `./cfl/triage.sh --sanitizer
+  thread --seconds 10 FUZZER ARTIFACT`. This is a deterministic harness
+  reproduction, not independent confirmation, so the script refuses `--mark`.
 - Replay one CFL artifact and require confirmation from an independently built,
   unpatched iccDEV tool with `./cfl/triage.sh --sanitizer memory
   applynamedcmm /path/to/artifact`. Add `--mark` only after confirmation is

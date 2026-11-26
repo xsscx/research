@@ -243,6 +243,8 @@ if(ENABLE_FUZZING AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
       ${CMAKE_CURRENT_LIST_DIR}/icc_profile_custom_mutator.cpp
       ${CMAKE_CURRENT_LIST_DIR}/../afl/mutators/icc_profile_mutator.cpp
     )
+    # Mirror CFL_ICC_PROFILE_MUTATOR_FUZZERS in fuzzers.sh. CMake cannot source
+    # the shell metadata used by build.sh and the runtime launchers.
     foreach(profile_fuzzer IN ITEMS
         icc_applynamedcmm_fuzzer
         icc_applyprofiles_fuzzer

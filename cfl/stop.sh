@@ -18,14 +18,21 @@ REAP=0
 QUIET=0
 TARGETS=()
 
+require_value() {
+  if [[ $# -lt 2 || -z "$2" || "$2" == --* ]]; then
+    echo "ERROR: $1 requires a value" >&2
+    exit 2
+  fi
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --force) FORCE=1; shift ;;
     --reap) REAP=1; shift ;;
     --quiet) QUIET=1; shift ;;
-    --timeout) STOP_TIMEOUT="$2"; shift 2 ;;
-    --runs-dir) RUNS_DIR="$2"; RUNS_DIR_EXPLICIT=1; shift 2 ;;
-    --sanitizer) SANITIZER_MODE="$2"; shift 2 ;;
+    --timeout) require_value "$1" "${2:-}"; STOP_TIMEOUT="$2"; shift 2 ;;
+    --runs-dir) require_value "$1" "${2:-}"; RUNS_DIR="$2"; RUNS_DIR_EXPLICIT=1; shift 2 ;;
+    --sanitizer) require_value "$1" "${2:-}"; SANITIZER_MODE="$2"; shift 2 ;;
     -h|--help)
       sed -n '2,5p' "$0" | sed 's/^# \?//'
       echo ""
@@ -42,6 +49,11 @@ while [[ $# -gt 0 ]]; do
     *) TARGETS+=("$1"); shift ;;
   esac
 done
+
+if [[ ! "$STOP_TIMEOUT" =~ ^[0-9]+$ ]]; then
+  echo "ERROR: --timeout requires a non-negative integer" >&2
+  exit 2
+fi
 
 case "$SANITIZER_MODE" in
   address|asan) SANITIZER_MODE=address ;;

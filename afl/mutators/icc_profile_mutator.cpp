@@ -252,7 +252,7 @@ std::size_t minimum_payload_size(std::uint32_t type) {
         return 20U;
     }
     if (type == make_signature('c', 'i', 'c', 'p')) {
-        return 44U;
+        return 12U;
     }
     if (type == make_signature('m', 'A', 'B', ' ') ||
         type == make_signature('m', 'B', 'A', ' ')) {

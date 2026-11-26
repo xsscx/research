@@ -28,6 +28,26 @@ CFL_FUZZERS=(
   icc_v5dspobs_fuzzer
 )
 
+# These harnesses consume one ICC profile, optionally followed by controls.
+# Keep the matching CMake target_sources() list aligned with this inventory.
+CFL_ICC_PROFILE_MUTATOR_FUZZERS=(
+  icc_applynamedcmm_fuzzer
+  icc_applyprofiles_fuzzer
+  icc_applyprofiles_row_fuzzer
+  icc_applysearch_fuzzer
+  icc_applysearch_weight_fuzzer
+  icc_connect_fuzzer
+  icc_dump_fuzzer
+  icc_link_fuzzer
+  icc_pawgreport_fuzzer
+  icc_profilevisualize_fuzzer
+  icc_proflib_fuzzer
+  icc_roundtrip_fuzzer
+  icc_tojson_fuzzer
+  icc_toxml_fuzzer
+  icc_v5dspobs_fuzzer
+)
+
 cfl_list_fuzzers() {
   printf '%s\n' "${CFL_FUZZERS[@]}"
 }
@@ -66,6 +86,52 @@ cfl_is_fuzzer() {
     [[ "$fuzzer" == "$name" ]] && return 0
   done
   return 1
+}
+
+cfl_fuzzer_uses_icc_profile_mutator() {
+  local name="$1"
+  local fuzzer
+
+  for fuzzer in "${CFL_ICC_PROFILE_MUTATOR_FUZZERS[@]}"; do
+    [[ "$fuzzer" == "$name" ]] && return 0
+  done
+  return 1
+}
+
+cfl_binary_has_icc_profile_mutator() {
+  local binary="$1"
+  local nm_bin="${CFL_NM:-}"
+  local candidate
+
+  [[ -x "$binary" ]] || return 1
+  if [[ -z "$nm_bin" ]]; then
+    for candidate in llvm-nm-22 llvm-nm nm; do
+      if command -v "$candidate" >/dev/null 2>&1; then
+        nm_bin="$candidate"
+        break
+      fi
+    done
+  fi
+  [[ -n "$nm_bin" ]] || return 1
+
+  "$nm_bin" -g --defined-only "$binary" 2>/dev/null |
+    awk '$NF == "LLVMFuzzerCustomMutator" { found = 1 } END { exit !found }'
+}
+
+cfl_profile_mutator_state() {
+  local fuzzer="$1"
+  local sanitizer="$2"
+  local binary="$3"
+
+  if [[ "$sanitizer" == "thread" ]]; then
+    printf '%s\n' replay
+  elif ! cfl_fuzzer_uses_icc_profile_mutator "$fuzzer"; then
+    printf '%s\n' native
+  elif cfl_binary_has_icc_profile_mutator "$binary"; then
+    printf '%s\n' structured
+  else
+    printf '%s\n' missing
+  fi
 }
 
 cfl_normalize_fuzzer() {
@@ -395,17 +461,14 @@ cfl_resolve_dict() {
   local candidate
   local mapped=""
 
-  case "$fuzzer" in
-    icc_applynamedcmm_fuzzer|icc_applyprofiles_fuzzer|icc_applyprofiles_row_fuzzer|\
-    icc_applysearch_fuzzer|icc_applysearch_weight_fuzzer|icc_connect_fuzzer|\
-    icc_dump_fuzzer|icc_link_fuzzer|icc_pawgreport_fuzzer|\
-    icc_profilevisualize_fuzzer|icc_proflib_fuzzer|icc_roundtrip_fuzzer|\
-    icc_tojson_fuzzer|icc_toxml_fuzzer|icc_v5dspobs_fuzzer)
-      mapped="icc_profile_binary.dict"
-      ;;
-    icc_cfg_fuzzer) mapped="icc_cfg.dict" ;;
-    icc_fromjson_fuzzer) mapped="icc_json.dict" ;;
-  esac
+  if cfl_fuzzer_uses_icc_profile_mutator "$fuzzer"; then
+    mapped="icc_profile_binary.dict"
+  else
+    case "$fuzzer" in
+      icc_cfg_fuzzer) mapped="icc_cfg.dict" ;;
+      icc_fromjson_fuzzer) mapped="icc_json.dict" ;;
+    esac
+  fi
 
   for candidate in \
     ${mapped:+"$script_dir/$mapped"} \
@@ -476,7 +539,8 @@ cfl_option_value() {
 
 cfl_asan_options() {
   local fuzzer="$1"
-  local options="detect_leaks=0,allocator_may_return_null=1"
+  local detect_leaks="${2:-0}"
+  local options="detect_leaks=$detect_leaks,allocator_may_return_null=1"
 
   if [[ "$fuzzer" == "icc_link_fuzzer" ]]; then
     options+=",quarantine_size_mb=256"

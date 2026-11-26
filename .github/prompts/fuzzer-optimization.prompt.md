@@ -89,6 +89,10 @@ campaigns in separate `AFL_BASE` directories. Keep native mutation enabled for
 the production arm and compare new edges per hour plus source coverage, not
 only execution speed. Never attach the ICC mutator to JSON, XML, Cube, TIFF,
 PNG, JPEG, HEIF, configuration, or bundled-input lanes.
+For CFL address and memory profile harnesses, the same mutator is linked
+automatically according to `CFL_ICC_PROFILE_MUTATOR_FUZZERS` in
+`cfl/fuzzers.sh`; its native LibFuzzer fallback remains enabled. Confirm the
+runtime reports `LLVMFuzzerCustomMutator` and uses `icc_profile_binary.dict`.
 For profile visualization, CFL's `profileplot` alias exercises the in-memory
 `IccVizModel` API. AFL owns the CLI split: `profileplot` lists descriptors,
 `profileplot-graph` renders `chroma:xy`, and `profileplot-raster` renders
@@ -119,9 +123,9 @@ For profile visualization, CFL's `profileplot` alias exercises the in-memory
 
 | Fuzzer | Format |
 |--------|--------|
-| v5dspobs | `[4B BE size][display.icc][observer.icc]` |
-| link | `[50% profile1][50% profile2][4B control]` |
-| applyprofiles | `[75% profile][25% control (intent, interp, WxH, pixels)]`; unbundler emits `profile.icc`, generated `source.tiff`, `repro.json`, `control.txt`, and raw `control.bin` |
+| v5dspobs | one display ICC profile; the observer profile is a fixed fixture |
+| link | one ICC profile; the harness supplies a fixed sRGB companion profile |
+| applyprofiles | `[declared ICC payload][optional control and pixel trailer]`; a raw profile remains intact, and the unbundler emits `profile.icc`, generated `source.tiff`, `repro.json`, `control.txt`, and raw `control.bin` |
 | applynamedcmm | one raw ICC profile; the harness applies a fixed tool-control matrix |
 | specsep | raw TIFF, or `SSP3` with flags/count/tile selectors, LE ICC and per-TIFF lengths, TIFF payloads, then optional ICC; legacy V2 equal chunks remain accepted |
 

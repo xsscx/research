@@ -122,6 +122,10 @@ bash .github/scripts/test-iccdev-all.sh [--quick] [--asan] [--tool=NAME]
 - AFL's checked-in ICC custom mutator is limited to raw ICC `@@` targets. Keep
   native AFL++ stages enabled for production campaigns and never attach it to
   media, text, configuration, or bundled-input lanes.
+- CFL address and memory builds reuse that structured mutator for the profile
+  harness inventory in `cfl/fuzzers.sh`; optional control trailers follow the
+  declared ICC payload. JSON, XML, Cube, media, and TSan replay lanes remain
+  outside the custom-mutator inventory.
 - AFL `profileplot`, `profileplot-graph`, and `profileplot-raster` own the real
   `iccProfilePlot` CLI modes. CFL's `icc_profilevisualize_fuzzer` owns the
   in-memory `IccVizModel` enumeration and render API.

@@ -176,22 +176,30 @@ afl_target_accepts_icc_mutator() {
         benchapply|applynamedcmm|applynamedcmm-v5-brdf|applynamedcmm-debugcalc)
             return 0
             ;;
-        applynamedcmm-hybrid-chain|applynamedcmm-hybrid-pcc)
+        applynamedcmm-hybrid-chain|namedcmm-hybrid-chain|\
+        applynamedcmm-hybrid-pcc|namedcmm-hybrid-pcc)
             return 0
             ;;
-        applyprofiles|applyprofiles-fast|applyprofiles-deep)
+        applyprofiles|profiles|applyprofiles-fast|profiles-fast|\
+        applyprofiles-deep|profiles-deep)
             return 0
             ;;
-        applyprofiles-hybrid-pcc|applyprofiles-row)
+        applyprofiles-hybrid-pcc|profiles-hybrid-pcc|\
+        applyprofiles-row|profiles-row)
             return 0
             ;;
-        applysearch|applysearch-noinit|applysearch-fast|applysearch-hybrid-pcc)
+        applysearch|search|applysearch-noinit|applysearch-fast|search-fast|\
+        applysearch-hybrid-pcc|search-hybrid-pcc)
             return 0
             ;;
-        applysearch-weight-positive|applysearch-weight-positive-fast)
+        applysearch-weight|search-weight|\
+        applysearch-weight-positive|search-weight-positive|\
+        applysearch-weight-positive-fast|search-weight-positive-fast)
             return 0
             ;;
-        applysearch-weight-zero|applysearch-weight-negative|applysearch-weight-nan)
+        applysearch-weight-zero|search-weight-zero|\
+        applysearch-weight-negative|search-weight-negative|\
+        applysearch-weight-nan|search-weight-nan)
             return 0
             ;;
         applytolink|applytolink-v5|applytolink-cube)
@@ -206,7 +214,7 @@ afl_target_accepts_icc_mutator() {
         profilevisualize|profilevisualize-fast|roundtrip|roundtrip-mpe)
             return 0
             ;;
-        specseptotiff|specseptotiff-compress|specseptotiff-desc)
+        specseptotiff|spec|specseptotiff-compress|specseptotiff-desc)
             return 0
             ;;
         specseptotiff-harvest|specseptotiff-sep|specseptotiff-short)

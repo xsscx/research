@@ -49,6 +49,9 @@ ASAN_OPTIONS=detect_leaks=0 LLVM_PROFILE_FILE=/dev/null \
 # Raw ICC AFL mutator smoke (native AFL++ stages remain enabled)
 ./afl/build-mutator.sh
 ./afl/start.sh pawgreport-fast --mutator icc --time 60
+
+# CFL profile mutator smoke (linked automatically; native fallback retained)
+cd cfl && ./fuzz-local.sh -t 60 -w 1 dump
 ```
 
 Special flags: `icc_link_fuzzer` needs `quarantine_size_mb=256`.
@@ -153,6 +156,10 @@ Compare file counts (local must be >= source) before swapping directories.
   Keep native AFL++ mutations enabled for production runs, use a separate
   `AFL_BASE` for the comparison arm, and judge it by new edges per hour plus
   source coverage rather than execution speed alone.
+- CFL address and memory profile harnesses link the same structured mutator
+  automatically. Keep `CFL_ICC_PROFILE_MUTATOR_FUZZERS`, its CMake mirror, and
+  `icc_profile_binary.dict` selection aligned. Do not extend it to JSON, XML,
+  Cube, media-carrier, or deterministic TSan replay lanes.
 - Replay `fromxml-includes` from its staged support working directory. Use the
   AFL triage/map/minimize helpers so relative TXT/XML includes resolve. JSON
   `-cfg` lanes must use their isolated `afl/work/<target>/root` directory so

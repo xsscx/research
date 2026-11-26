@@ -11,16 +11,33 @@
 #   ./fuzz-local.sh all                       # continuous plus bounded QA fuzzers
 #   ./fuzz-local.sh qa                        # bounded QA fuzzers only
 #   ./fuzz-local.sh icc_dump_fuzzer           # single fuzzer
-#   ./fuzz-local.sh -t 3600 icc_dump_fuzzer icc_toxml_fuzzer
-#   ./fuzz-local.sh -w 8 -t 600               # 8 workers per fuzzer, 10 min each
+#   ./fuzz-local.sh --time 3600 dump toxml
+#   ./fuzz-local.sh --workers 8 --time 600    # 8 workers per fuzzer, 10 min each
 #
 # Options:
-#   -t SECONDS   max_total_time per fuzzer (default: 14400 = 4h)
-#   -w WORKERS   LibFuzzer worker processes per fuzzer (default: 4)
-#   -r DIR       storage root with bin/, dict/, corpus-* (default: cfl/)
-#   -m MB        override RSS limit per worker in MB (default: fuzzer options)
-#   -s MODE      address (default), memory, or thread
-#   -h           show this help
+#   -t, --time SECONDS       max_total_time per fuzzer (default: 14400)
+#   -w, --workers N          concurrent LibFuzzer workers (default: 4)
+#   -j, --jobs N             LibFuzzer jobs (default: workers)
+#   -r, --storage DIR        root with bin/, dict/, corpus-* (default: cfl/)
+#   -m, --rss MB             RSS limit per worker (default: fuzzer options)
+#   -s, --sanitizer MODE     address (default), memory, or thread
+#   --timeout SECONDS        per-input timeout (default: fuzzer options)
+#   --max-len BYTES          maximum generated input length
+#   --dictionary FILE        override the target dictionary
+#   --corpus-dir DIR         exact corpus path; requires one fuzzer
+#   --artifact-prefix PREFIX exact artifact prefix; requires one fuzzer
+#   --profraw-dir DIR        address-build profile output directory
+#   --profile-file FILE      exact profile template; requires one fuzzer
+#   --tmp-dir DIR            exact FUZZ_TMPDIR; requires one fuzzer
+#   --sanitizer-options TEXT exact ASAN/MSAN/TSAN options
+#   --detect-leaks 0|1       LibFuzzer and ASan leak setting (default: 0)
+#   --install-seeds 0|1      add curated seeds to the corpus (default: 1)
+#   --reload 0|1             reload corpus during fuzzing (default: 1)
+#   --use-counters 0|1       enable coverage counters (default: 1)
+#   --use-value-profile 0|1  enable value-profile guidance (default: 1)
+#   --print-final-stats 0|1  print LibFuzzer final statistics (default: 1)
+#   --libfuzzer-arg ARG      append an advanced argument; repeatable
+#   -h, --help               show this help
 
 # Do not use set -e: fuzzer non-zero exits are expected when crashes are found.
 set -uo pipefail
@@ -32,26 +49,93 @@ source "$SCRIPT_DIR/fuzzers.sh"
 STORAGE_DIR="$SCRIPT_DIR"
 FUZZ_SECONDS=14400
 WORKERS=4
+JOBS=""
 RSS_LIMIT=""
+TIMEOUT_OVERRIDE=""
+MAX_LEN_OVERRIDE=""
+DICT_OVERRIDE=""
+CORPUS_DIR_OVERRIDE=""
+ARTIFACT_PREFIX_OVERRIDE=""
+PROFRAW_DIR_OVERRIDE=""
+PROFILE_FILE_OVERRIDE=""
+TMP_DIR_OVERRIDE=""
+SANITIZER_OPTIONS_OVERRIDE=""
+DETECT_LEAKS=0
+INSTALL_SEEDS=1
+RELOAD=1
+USE_COUNTERS=1
+USE_VALUE_PROFILE=1
+PRINT_FINAL_STATS=1
+LIBFUZZER_ARGS=()
 SANITIZER_MODE="${CFL_SANITIZER:-address}"
+TARGETS=()
 
 usage() {
-  sed -n '3,22p' "$0" | sed 's/^# \?//'
-  exit 0
+  sed -n '3,/^$/p' "$0" | sed 's/^# \?//'
 }
 
-while getopts "t:w:r:m:s:h" opt; do
-  case $opt in
-    t) FUZZ_SECONDS="$OPTARG" ;;
-    w) WORKERS="$OPTARG" ;;
-    r) STORAGE_DIR="$OPTARG" ;;
-    m) RSS_LIMIT="$OPTARG" ;;
-    s) SANITIZER_MODE="$OPTARG" ;;
-    h) usage ;;
-    *) usage ;;
+require_value() {
+  if [[ $# -lt 2 || -z "$2" || "$2" == --* ]]; then
+    echo "ERROR: $1 requires a value" >&2
+    exit 2
+  fi
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -t|--time) require_value "$1" "${2:-}"; FUZZ_SECONDS="$2"; shift 2 ;;
+    -w|--workers) require_value "$1" "${2:-}"; WORKERS="$2"; shift 2 ;;
+    -j|--jobs) require_value "$1" "${2:-}"; JOBS="$2"; shift 2 ;;
+    -r|--storage) require_value "$1" "${2:-}"; STORAGE_DIR="$2"; shift 2 ;;
+    -m|--rss) require_value "$1" "${2:-}"; RSS_LIMIT="$2"; shift 2 ;;
+    -s|--sanitizer) require_value "$1" "${2:-}"; SANITIZER_MODE="$2"; shift 2 ;;
+    --timeout) require_value "$1" "${2:-}"; TIMEOUT_OVERRIDE="$2"; shift 2 ;;
+    --max-len) require_value "$1" "${2:-}"; MAX_LEN_OVERRIDE="$2"; shift 2 ;;
+    --dictionary|--dict) require_value "$1" "${2:-}"; DICT_OVERRIDE="$2"; shift 2 ;;
+    --corpus-dir) require_value "$1" "${2:-}"; CORPUS_DIR_OVERRIDE="$2"; shift 2 ;;
+    --artifact-prefix) require_value "$1" "${2:-}"; ARTIFACT_PREFIX_OVERRIDE="$2"; shift 2 ;;
+    --profraw-dir) require_value "$1" "${2:-}"; PROFRAW_DIR_OVERRIDE="$2"; shift 2 ;;
+    --profile-file) require_value "$1" "${2:-}"; PROFILE_FILE_OVERRIDE="$2"; shift 2 ;;
+    --tmp-dir) require_value "$1" "${2:-}"; TMP_DIR_OVERRIDE="$2"; shift 2 ;;
+    --sanitizer-options) require_value "$1" "${2:-}"; SANITIZER_OPTIONS_OVERRIDE="$2"; shift 2 ;;
+    --detect-leaks) require_value "$1" "${2:-}"; DETECT_LEAKS="$2"; shift 2 ;;
+    --install-seeds) require_value "$1" "${2:-}"; INSTALL_SEEDS="$2"; shift 2 ;;
+    --reload) require_value "$1" "${2:-}"; RELOAD="$2"; shift 2 ;;
+    --use-counters) require_value "$1" "${2:-}"; USE_COUNTERS="$2"; shift 2 ;;
+    --use-value-profile) require_value "$1" "${2:-}"; USE_VALUE_PROFILE="$2"; shift 2 ;;
+    --print-final-stats) require_value "$1" "${2:-}"; PRINT_FINAL_STATS="$2"; shift 2 ;;
+    --libfuzzer-arg) require_value "$1" "${2:-}"; LIBFUZZER_ARGS+=("$2"); shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    --) shift; TARGETS+=("$@"); break ;;
+    -*) echo "ERROR: unknown option: $1" >&2; usage >&2; exit 2 ;;
+    *) TARGETS+=("$1"); shift ;;
   esac
 done
-shift $((OPTIND - 1))
+
+for numeric_value in "$FUZZ_SECONDS" "$WORKERS" "${JOBS:-1}" \
+    "${RSS_LIMIT:-1}" "${TIMEOUT_OVERRIDE:-1}" "${MAX_LEN_OVERRIDE:-0}"; do
+  if [[ ! "$numeric_value" =~ ^[0-9]+$ ]]; then
+    echo "ERROR: numeric options require non-negative integers" >&2
+    exit 2
+  fi
+done
+if [[ "$FUZZ_SECONDS" -lt 1 || "$WORKERS" -lt 1 ||
+      ( -n "$JOBS" && "$JOBS" -lt 1 ) ]]; then
+  echo "ERROR: time, workers, and jobs must be positive integers" >&2
+  exit 2
+fi
+for boolean_value in "$DETECT_LEAKS" "$INSTALL_SEEDS" "$RELOAD" "$USE_COUNTERS" \
+    "$USE_VALUE_PROFILE" "$PRINT_FINAL_STATS"; do
+  if [[ "$boolean_value" != "0" && "$boolean_value" != "1" ]]; then
+    echo "ERROR: boolean LibFuzzer options must be 0 or 1" >&2
+    exit 2
+  fi
+done
+if [[ -n "$PROFRAW_DIR_OVERRIDE" && -n "$PROFILE_FILE_OVERRIDE" ]]; then
+  echo "ERROR: use only one of --profraw-dir and --profile-file" >&2
+  exit 2
+fi
+JOBS="${JOBS:-$WORKERS}"
 
 case "$SANITIZER_MODE" in
   address|asan) SANITIZER_MODE=address ;;
@@ -59,8 +143,39 @@ case "$SANITIZER_MODE" in
   thread|tsan) SANITIZER_MODE=thread ;;
 esac
 
-FUZZER_LIST="$(cfl_resolve_fuzzers "$@")" || exit 1
+FUZZER_LIST="$(cfl_resolve_fuzzers "${TARGETS[@]}")" || exit 1
 mapfile -t FUZZERS <<< "$FUZZER_LIST"
+
+if [[ ${#FUZZERS[@]} -ne 1 ]] &&
+   [[ -n "$CORPUS_DIR_OVERRIDE" || -n "$ARTIFACT_PREFIX_OVERRIDE" ||
+      -n "$PROFILE_FILE_OVERRIDE" || -n "$TMP_DIR_OVERRIDE" ]]; then
+  echo "ERROR: exact corpus, artifact, profile, and temporary paths require one fuzzer" >&2
+  exit 2
+fi
+if [[ "$SANITIZER_MODE" != "address" &&
+      ( -n "$PROFRAW_DIR_OVERRIDE" || -n "$PROFILE_FILE_OVERRIDE" ) ]]; then
+  echo "ERROR: coverage profile overrides require --sanitizer address" >&2
+  exit 2
+fi
+if [[ "$SANITIZER_MODE" == "thread" &&
+      ( -n "$DICT_OVERRIDE" || ${#LIBFUZZER_ARGS[@]} -gt 0 ) ]]; then
+  echo "ERROR: dictionaries and LibFuzzer arguments do not apply to TSan replay" >&2
+  exit 2
+fi
+if [[ -n "$DICT_OVERRIDE" ]]; then
+  if [[ ! -f "$DICT_OVERRIDE" ]]; then
+    echo "ERROR: dictionary not found: $DICT_OVERRIDE" >&2
+    exit 2
+  fi
+  DICT_OVERRIDE="$(realpath -e "$DICT_OVERRIDE")"
+fi
+if [[ "$SANITIZER_MODE" == "address" && -n "$PROFILE_FILE_OVERRIDE" &&
+      "$PROFILE_FILE_OVERRIDE" != "/dev/null" &&
+      ( "$WORKERS" -gt 1 || "$JOBS" -gt 1 ) &&
+      "$PROFILE_FILE_OVERRIDE" != *%p* ]]; then
+  echo "ERROR: multi-process --profile-file requires %p" >&2
+  exit 2
+fi
 
 if [ ! -d "$STORAGE_DIR" ]; then
   echo "[FAIL] Fuzz storage directory not found: $STORAGE_DIR"
@@ -104,10 +219,13 @@ for f in "${FUZZERS[@]}"; do
   if [ ! -x "$BIN_DIR/$f" ]; then
     echo "[FAIL] Binary not found: $BIN_DIR/$f"
     missing=$((missing + 1))
+  elif [[ "$(cfl_profile_mutator_state "$f" "$SANITIZER_MODE" "$BIN_DIR/$f")" == "missing" ]]; then
+    echo "[FAIL] Structured ICC mutator missing: $BIN_DIR/$f"
+    missing=$((missing + 1))
   fi
 done
 if [ "$missing" -gt 0 ]; then
-  echo "       Run: ./cfl/build.sh"
+  echo "       Run: ./cfl/build.sh --sanitizer $SANITIZER_MODE --keep-iccdev"
   exit 1
 fi
 
@@ -133,7 +251,8 @@ echo "  Storage:    $STORAGE_DIR ($(df -h "$STORAGE_DIR" | tail -1 | awk '{print
 echo "  Binaries:   $BIN_DIR"
 echo "  Dicts:      $DICT_DIR"
 echo "  Fuzzers:    ${#FUZZERS[@]} (sequential, one at a time)"
-echo "  Workers:    $WORKERS per fuzzer"
+echo "  Jobs:       $JOBS per fuzzer"
+echo "  Workers:    $WORKERS concurrent per fuzzer"
 echo "  Time:       ${FUZZ_SECONDS}s per fuzzer"
 echo "  RSS limit:  per-fuzzer options${RSS_LIMIT:+ (override ${RSS_LIMIT}MB)}"
 echo "  Peak mem:   ${DEMAND_MB} MB (${WORKERS}w x ${MAX_RSS_LIMIT}MB)"
@@ -150,79 +269,110 @@ PASS=0
 for f in "${FUZZERS[@]}"; do
   TOTAL=$((TOTAL + 1))
 
-  corpus=""
-  if [ "$STORAGE_DIR" = "$SCRIPT_DIR" ]; then
+  corpus="$CORPUS_DIR_OVERRIDE"
+  if [[ -z "$corpus" && "$STORAGE_DIR" = "$SCRIPT_DIR" ]]; then
     corpus="$(cfl_corpus_dir "$SCRIPT_DIR" "$f")"
-  else
+  elif [[ -z "$corpus" ]]; then
     corpus="$STORAGE_DIR/corpus-${f}"
   fi
+  corpus="$(realpath -m "$corpus")"
   mkdir -p "$corpus"
-  cfl_install_curated_seeds "$SCRIPT_DIR" "$f" "$corpus"
+  if [[ "$INSTALL_SEEDS" -eq 1 ]]; then
+    cfl_install_curated_seeds "$SCRIPT_DIR" "$f" "$corpus"
+  fi
 
   dict=""
-  if dict_candidate="$(cfl_resolve_dict "$DICT_DIR" "$f")"; then
-    dict="$dict_candidate"
-  elif dict_candidate="$(cfl_resolve_dict "$SCRIPT_DIR" "$f")"; then
-    dict="$dict_candidate"
+  if [[ "$SANITIZER_MODE" != "thread" ]]; then
+    if [[ -n "$DICT_OVERRIDE" ]]; then
+      dict="$DICT_OVERRIDE"
+    elif dict_candidate="$(cfl_resolve_dict "$DICT_DIR" "$f")"; then
+      dict="$dict_candidate"
+    elif dict_candidate="$(cfl_resolve_dict "$SCRIPT_DIR" "$f")"; then
+      dict="$dict_candidate"
+    fi
   fi
   dict_args=()
   [ -n "$dict" ] && dict_args=("-dict=$dict")
 
   log="$LOG_DIR/${f}.log"
-  work_dir="$RUN_ROOT/work/$f"
-  mkdir -p "$work_dir"
+  work_dir="${TMP_DIR_OVERRIDE:-$RUN_ROOT/work/$f}"
+  work_dir="$(realpath -m "$work_dir")"
 
-  FUZZER_TIMEOUT="$(cfl_option_timeout "$SCRIPT_DIR" "$f")"
+  artifact_prefix="$ARTIFACT_DIR/"
+  if [[ -n "$ARTIFACT_PREFIX_OVERRIDE" ]]; then
+    if [[ "$ARTIFACT_PREFIX_OVERRIDE" == */ ]]; then
+      artifact_prefix="$(realpath -m "$ARTIFACT_PREFIX_OVERRIDE")/"
+    else
+      artifact_prefix="$(realpath -m "$ARTIFACT_PREFIX_OVERRIDE")"
+    fi
+  fi
+  if [[ "$artifact_prefix" == */ ]]; then
+    artifact_output_dir="${artifact_prefix%/}"
+  else
+    artifact_output_dir="$(dirname "$artifact_prefix")"
+  fi
+
+  profraw_dir="${PROFRAW_DIR_OVERRIDE:-$PROFRAW_DIR}"
+  profraw_dir="$(realpath -m "$profraw_dir")"
+  profile_file="$profraw_dir/${f}_%m_%p.profraw"
+  if [[ -n "$PROFILE_FILE_OVERRIDE" ]]; then
+    if [[ "$PROFILE_FILE_OVERRIDE" == "/dev/null" ]]; then
+      profile_file=/dev/null
+    else
+      profile_file="$(realpath -m "$PROFILE_FILE_OVERRIDE")"
+    fi
+  fi
+  mkdir -p "$work_dir" "$artifact_output_dir"
+  if [[ "$SANITIZER_MODE" == "address" && "$profile_file" != "/dev/null" ]]; then
+    mkdir -p "$(dirname "$profile_file")"
+  fi
+
+  FUZZER_TIMEOUT="${TIMEOUT_OVERRIDE:-$(cfl_option_timeout "$SCRIPT_DIR" "$f")}"
   FUZZER_RSS="${RSS_LIMIT:-$(cfl_option_rss_limit "$SCRIPT_DIR" "$f")}"
   FUZZER_MAX_LEN="$(cfl_effective_max_len \
-    "$(cfl_option_max_len "$SCRIPT_DIR" "$f")" "$corpus")"
-  FUZZER_ASAN="$(cfl_asan_options "$f")"
+    "${MAX_LEN_OVERRIDE:-$(cfl_option_max_len "$SCRIPT_DIR" "$f")}" "$corpus")"
+  FUZZER_ASAN="${SANITIZER_OPTIONS_OVERRIDE:-$(cfl_asan_options "$f" "$DETECT_LEAKS")}"
+  MUTATOR_STATE="$(cfl_profile_mutator_state "$f" "$SANITIZER_MODE" "$BIN_DIR/$f")"
 
-  echo "[${TOTAL}/${#FUZZERS[@]}] $f workers=$WORKERS time=${FUZZ_SECONDS}s timeout=${FUZZER_TIMEOUT}s rss=${FUZZER_RSS}MB max_len=${FUZZER_MAX_LEN} dict=$(basename "${dict:-none}")"
+  echo "[${TOTAL}/${#FUZZERS[@]}] $f jobs=$JOBS workers=$WORKERS time=${FUZZ_SECONDS}s timeout=${FUZZER_TIMEOUT}s rss=${FUZZER_RSS}MB max_len=${FUZZER_MAX_LEN} dict=$(basename "${dict:-none}") mutator=$MUTATOR_STATE"
 
   export FUZZ_TMPDIR="$work_dir"
   rc=0
   if [ "$SANITIZER_MODE" = "thread" ]; then
     unset ASAN_OPTIONS UBSAN_OPTIONS MSAN_OPTIONS LLVM_PROFILE_FILE
-    export TSAN_OPTIONS="halt_on_error=1:history_size=7"
+    export TSAN_OPTIONS="${SANITIZER_OPTIONS_OVERRIDE:-halt_on_error=1:history_size=7}"
     (cd "$work_dir" && timeout --kill-after=10s $((FUZZ_SECONDS + FUZZER_TIMEOUT))s \
       "$BIN_DIR/$f" "$FUZZ_SECONDS" "$corpus") > "$log" 2>&1 || rc=$?
-  elif [ "$SANITIZER_MODE" = "memory" ]; then
-    unset ASAN_OPTIONS UBSAN_OPTIONS TSAN_OPTIONS LLVM_PROFILE_FILE
-    export MSAN_OPTIONS="halt_on_error=1:abort_on_error=1:symbolize=1:exit_code=86"
-    (cd "$work_dir" && timeout --kill-after=10s $((FUZZ_SECONDS + FUZZER_TIMEOUT))s \
-      "$BIN_DIR/$f" \
-        -max_total_time="$FUZZ_SECONDS" \
-        -print_final_stats=1 \
-        -timeout="$FUZZER_TIMEOUT" \
-        -rss_limit_mb="$FUZZER_RSS" \
-        -use_value_profile=1 \
-        -max_len="$FUZZER_MAX_LEN" \
-        -create_missing_dirs=1 \
-        -jobs="$WORKERS" \
-        -workers="$WORKERS" \
-        -artifact_prefix="$ARTIFACT_DIR/" \
-        "${dict_args[@]}" \
-        "$corpus") > "$log" 2>&1 || rc=$?
   else
-    unset MSAN_OPTIONS TSAN_OPTIONS
-    export LLVM_PROFILE_FILE="$PROFRAW_DIR/${f}_%m_%p.profraw"
-    export ASAN_OPTIONS="$FUZZER_ASAN"
+    cmd=(
+      "$BIN_DIR/$f"
+      "-max_total_time=$FUZZ_SECONDS"
+      "-print_final_stats=$PRINT_FINAL_STATS"
+      "-detect_leaks=$DETECT_LEAKS"
+      "-timeout=$FUZZER_TIMEOUT"
+      "-rss_limit_mb=$FUZZER_RSS"
+      "-reload=$RELOAD"
+      "-use_counters=$USE_COUNTERS"
+      "-use_value_profile=$USE_VALUE_PROFILE"
+      "-max_len=$FUZZER_MAX_LEN"
+      -create_missing_dirs=1
+      "-artifact_prefix=$artifact_prefix"
+    )
+    if [[ "$JOBS" -ne 1 || "$WORKERS" -ne 1 ]]; then
+      cmd+=("-jobs=$JOBS" "-workers=$WORKERS")
+    fi
+    cmd+=("${LIBFUZZER_ARGS[@]}" "${dict_args[@]}" "$corpus")
+    if [ "$SANITIZER_MODE" = "memory" ]; then
+      unset ASAN_OPTIONS UBSAN_OPTIONS TSAN_OPTIONS LLVM_PROFILE_FILE
+      export MSAN_OPTIONS="${SANITIZER_OPTIONS_OVERRIDE:-halt_on_error=1:abort_on_error=1:symbolize=1:exit_code=86}"
+    else
+      unset MSAN_OPTIONS TSAN_OPTIONS
+      export LLVM_PROFILE_FILE="$profile_file"
+      export ASAN_OPTIONS="$FUZZER_ASAN"
+      export UBSAN_OPTIONS="halt_on_error=0,print_stacktrace=1"
+    fi
     (cd "$work_dir" && timeout --kill-after=10s $((FUZZ_SECONDS + FUZZER_TIMEOUT))s \
-      "$BIN_DIR/$f" \
-        -max_total_time="$FUZZ_SECONDS" \
-        -print_final_stats=1 \
-        -detect_leaks=0 \
-        -timeout="$FUZZER_TIMEOUT" \
-        -rss_limit_mb="$FUZZER_RSS" \
-        -use_value_profile=1 \
-        -max_len="$FUZZER_MAX_LEN" \
-        -create_missing_dirs=1 \
-        -jobs="$WORKERS" \
-        -workers="$WORKERS" \
-        -artifact_prefix="$ARTIFACT_DIR/" \
-        "${dict_args[@]}" \
-        "$corpus") > "$log" 2>&1 || rc=$?
+      "${cmd[@]}") > "$log" 2>&1 || rc=$?
   fi
 
   cov=$(grep -oP 'cov: \K[0-9]+' "$log" 2>/dev/null | tail -1)
@@ -250,11 +400,18 @@ for f in "${FUZZERS[@]}"; do
 done
 
 echo ""
-crashes=$(find "$ARTIFACT_DIR" -maxdepth 1 -type f -name 'crash-*' 2>/dev/null | wc -l)
-leaks=$(find "$ARTIFACT_DIR" -maxdepth 1 -type f -name 'leak-*' 2>/dev/null | wc -l)
-ooms=$(find "$ARTIFACT_DIR" -maxdepth 1 -type f -name 'oom-*' 2>/dev/null | wc -l)
-timeouts=$(find "$ARTIFACT_DIR" -maxdepth 1 -type f -name 'timeout-*' 2>/dev/null | wc -l)
-slow_units=$(find "$ARTIFACT_DIR" -maxdepth 1 -type f -name 'slow-unit-*' 2>/dev/null | wc -l)
+if [[ "$artifact_prefix" == */ ]]; then
+  artifact_scan_dir="${artifact_prefix%/}"
+  artifact_stem=""
+else
+  artifact_scan_dir="$(dirname "$artifact_prefix")"
+  artifact_stem="$(basename "$artifact_prefix")"
+fi
+crashes=$(find "$artifact_scan_dir" -maxdepth 1 -type f -name "${artifact_stem}crash-*" 2>/dev/null | wc -l)
+leaks=$(find "$artifact_scan_dir" -maxdepth 1 -type f -name "${artifact_stem}leak-*" 2>/dev/null | wc -l)
+ooms=$(find "$artifact_scan_dir" -maxdepth 1 -type f -name "${artifact_stem}oom-*" 2>/dev/null | wc -l)
+timeouts=$(find "$artifact_scan_dir" -maxdepth 1 -type f -name "${artifact_stem}timeout-*" 2>/dev/null | wc -l)
+slow_units=$(find "$artifact_scan_dir" -maxdepth 1 -type f -name "${artifact_stem}slow-unit-*" 2>/dev/null | wc -l)
 artifacts=$((crashes + leaks + ooms + timeouts + slow_units))
 echo "  Artifacts: $artifacts files (crash=$crashes leak=$leaks oom=$ooms timeout=$timeouts slow-unit=$slow_units)"
 echo "  Disk free: $(df -h "$STORAGE_DIR" | tail -1 | awk '{print $4}')"
@@ -262,4 +419,8 @@ echo ""
 echo "[*] Done. $PASS/$TOTAL fuzzers completed cleanly."
 echo ""
 echo "Next steps:"
-echo "  Check artifacts:      find $ARTIFACT_DIR -maxdepth 1 -type f \\( -name 'crash-*' -o -name 'leak-*' -o -name 'oom-*' -o -name 'timeout-*' -o -name 'slow-unit-*' \\) -print"
+echo "  Check artifacts:      find $artifact_scan_dir -maxdepth 1 -type f -name '${artifact_stem}*' -print"
+
+if [[ "$PASS" -ne "$TOTAL" ]]; then
+  exit 1
+fi

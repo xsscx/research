@@ -108,6 +108,15 @@ cd cfl && ./build.sh --refresh-iccdev
 - `icc_connect_fuzzer` reads the declared ICC size and accepts only an
   optional four-byte control trailer after that payload. A raw ICC seed must
   remain intact.
+- Address and memory builds link the shared ICC structure-aware mutator into
+  the harnesses named by `CFL_ICC_PROFILE_MUTATOR_FUZZERS` in `cfl/fuzzers.sh`.
+  Keep the manual CMake source list aligned with that canonical shell
+  inventory. Preserve optional bytes after the declared ICC payload, retain
+  native `LLVMFuzzerMutate` coverage, and never attach the profile mutator or
+  `icc_profile_binary.dict` to JSON, XML, Cube, or media-carrier harnesses.
+  TSan is deterministic replay and does not use mutation callbacks.
+  Treat a missing `LLVMFuzzerCustomMutator` symbol or a long profile run with
+  no `Custom` stage as a stale-binary failure, not a coverage result.
 - `icc_cfg_fuzzer` consumes ordinary JSON without a selector prefix. Keep the
   complete config seed, `cfl/seeds-cfg/`, shared `icc_cfg.dict`, and all
   top-level and nested `CIccCfg*` round trips aligned with the AFL `-cfg` lanes.

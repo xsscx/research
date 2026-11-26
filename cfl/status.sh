@@ -15,6 +15,7 @@ SANITIZER_MODE="${CFL_SANITIZER:-address}"
 DETAIL=0
 JSON=0
 TARGETS=()
+STATUS_SEPARATOR=$'\034'
 
 usage() {
   sed -n '2,5p' "$0" | sed 's/^# \?//'
@@ -27,10 +28,17 @@ usage() {
   echo "  -h, --help       show help"
 }
 
+require_value() {
+  if [[ $# -lt 2 || -z "$2" || "$2" == --* ]]; then
+    echo "ERROR: $1 requires a value" >&2
+    exit 2
+  fi
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --runs-dir) RUNS_DIR="$2"; RUNS_DIR_EXPLICIT=1; shift 2 ;;
-    --sanitizer) SANITIZER_MODE="$2"; shift 2 ;;
+    --runs-dir) require_value "$1" "${2:-}"; RUNS_DIR="$2"; RUNS_DIR_EXPLICIT=1; shift 2 ;;
+    --sanitizer) require_value "$1" "${2:-}"; SANITIZER_MODE="$2"; shift 2 ;;
     --detail) DETAIL=1; shift ;;
     --json) JSON=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -40,9 +48,9 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$SANITIZER_MODE" in
-  address|asan) SANITIZER_MODE=address ;;
-  memory|msan) SANITIZER_MODE=memory; [[ "$RUNS_DIR_EXPLICIT" -eq 1 ]] || RUNS_DIR="$SCRIPT_DIR/runs-msan" ;;
-  thread|tsan) SANITIZER_MODE=thread; [[ "$RUNS_DIR_EXPLICIT" -eq 1 ]] || RUNS_DIR="$SCRIPT_DIR/runs-tsan" ;;
+  address|asan) SANITIZER_MODE=address; BIN_DIR="$SCRIPT_DIR/bin" ;;
+  memory|msan) SANITIZER_MODE=memory; BIN_DIR="$SCRIPT_DIR/bin-msan"; [[ "$RUNS_DIR_EXPLICIT" -eq 1 ]] || RUNS_DIR="$SCRIPT_DIR/runs-msan" ;;
+  thread|tsan) SANITIZER_MODE=thread; BIN_DIR="$SCRIPT_DIR/bin-tsan"; [[ "$RUNS_DIR_EXPLICIT" -eq 1 ]] || RUNS_DIR="$SCRIPT_DIR/runs-tsan" ;;
   *) echo "ERROR: --sanitizer must be address, memory, or thread" >&2; exit 1 ;;
 esac
 
@@ -65,8 +73,15 @@ count_artifacts() {
   find "$dir" -maxdepth 1 -type f -name "$pattern" 2>/dev/null | wc -l
 }
 
+read_run_value() {
+  local file="$1"
+  [[ -f "$file" ]] || return 1
+  head -n 1 "$file" 2>/dev/null
+}
+
 latest_relevant_event() {
   local run_dir="$1"
+  local artifact_dir="${2:-$run_dir}"
   local event=""
   local log
   local candidate
@@ -74,7 +89,7 @@ latest_relevant_event() {
   while IFS= read -r -d '' log; do
     while IFS= read -r candidate; do
       if [[ "$candidate" == *"artifact_prefix="* || "$candidate" == *"Test unit written to"* ]]; then
-        [[ "$candidate" == *"$run_dir/"* ]] || continue
+        [[ "$candidate" == *"$run_dir/"* || "$candidate" == *"$artifact_dir/"* ]] || continue
       fi
       event="$candidate"
       break
@@ -107,6 +122,9 @@ collect_status() {
   local pid_file="$run_dir/fuzzer.pid"
   local corpus
   local corpus_count=0
+  local profile_file
+  local profraw_dir
+  local profraw_pattern
   local profraw_count=0
   local status="STOPPED"
   local pid="-"
@@ -115,7 +133,9 @@ collect_status() {
   local start_time
   local stop_time=""
   local proc_start=""
-  local artifact_dir="$run_dir/artifacts"
+  local artifact_prefix="$run_dir/artifacts/"
+  local artifact_dir
+  local artifact_stem
   local crash_count=0
   local leak_count=0
   local oom_count=0
@@ -126,6 +146,8 @@ collect_status() {
   local event=""
   local action=""
   local warn=""
+  local mutator_state
+  local fields=()
 
   if cfl_pid_is_running "$pid_file" "$fuzzer"; then
     pid=$(cat "$pid_file")
@@ -155,35 +177,60 @@ collect_status() {
     fi
   fi
 
-  corpus=$(cfl_corpus_dir "$SCRIPT_DIR" "$fuzzer")
+  corpus=$(read_run_value "$run_dir/corpus-dir.txt" || cfl_corpus_dir "$SCRIPT_DIR" "$fuzzer")
   if [[ -d "$corpus" ]]; then
     corpus_count=$(find "$corpus" -type f 2>/dev/null | wc -l)
   fi
 
+  artifact_prefix=$(read_run_value "$run_dir/artifact-prefix.txt" || printf '%s\n' "$artifact_prefix")
+  if [[ "$artifact_prefix" == */ ]]; then
+    artifact_dir="${artifact_prefix%/}"
+    artifact_stem=""
+  else
+    artifact_dir=$(dirname "$artifact_prefix")
+    artifact_stem=$(basename "$artifact_prefix")
+  fi
   if [[ -d "$artifact_dir" ]]; then
-    artifact_count=$(find "$artifact_dir" -maxdepth 1 -type f 2>/dev/null | wc -l)
-    crash_count=$(count_artifacts "$artifact_dir" 'crash-*')
-    leak_count=$(count_artifacts "$artifact_dir" 'leak-*')
-    oom_count=$(count_artifacts "$artifact_dir" 'oom-*')
-    timeout_count=$(count_artifacts "$artifact_dir" 'timeout-*')
-    slow_count=$(count_artifacts "$artifact_dir" 'slow-unit-*')
+    artifact_count=$(count_artifacts "$artifact_dir" "${artifact_stem}*")
+    crash_count=$(count_artifacts "$artifact_dir" "${artifact_stem}crash-*")
+    leak_count=$(count_artifacts "$artifact_dir" "${artifact_stem}leak-*")
+    oom_count=$(count_artifacts "$artifact_dir" "${artifact_stem}oom-*")
+    timeout_count=$(count_artifacts "$artifact_dir" "${artifact_stem}timeout-*")
+    slow_count=$(count_artifacts "$artifact_dir" "${artifact_stem}slow-unit-*")
     other_count=$((artifact_count - crash_count - leak_count - oom_count - timeout_count - slow_count))
     [[ "$other_count" -lt 0 ]] && other_count=0
   fi
-  if [[ -d "$run_dir/profraw" ]]; then
-    profraw_count=$(find "$run_dir/profraw" -maxdepth 1 -type f 2>/dev/null | wc -l)
+  profile_file=$(read_run_value "$run_dir/profile-file.txt" || printf '%s\n' "$run_dir/profraw/${fuzzer}_%m_%p.profraw")
+  if [[ "$profile_file" != "/dev/null" ]]; then
+    profraw_dir=$(dirname "$profile_file")
+    profraw_pattern=$(basename "$profile_file")
+    profraw_pattern=${profraw_pattern//%m/*}
+    profraw_pattern=${profraw_pattern//%p/*}
+    if [[ -d "$profraw_dir" ]]; then
+      profraw_count=$(find "$profraw_dir" -maxdepth 1 -type f -name "$profraw_pattern" 2>/dev/null | wc -l)
+    fi
   fi
 
-  event=$(latest_relevant_event "$run_dir")
+  mutator_state=$(cfl_profile_mutator_state "$fuzzer" "$SANITIZER_MODE" "$BIN_DIR/$fuzzer")
+  if [[ "$mutator_state" == "missing" ]]; then
+    [[ -n "$warn" ]] && warn+="; "
+    warn+="LLVMFuzzerCustomMutator missing; rebuild $SANITIZER_MODE binaries"
+  fi
+
+  event=$(latest_relevant_event "$run_dir" "$artifact_dir")
   event=${event//$'\t'/ }
   event=${event//$'\n'/ }
 
-  if [[ "$crash_count" -gt 0 || "$leak_count" -gt 0 ]]; then
+  if [[ "$mutator_state" == "missing" ]]; then
+    action="$SCRIPT_DIR/build.sh --sanitizer $SANITIZER_MODE --keep-iccdev"
+  elif [[ "$crash_count" -gt 0 || "$leak_count" -gt 0 ]]; then
     action="$SCRIPT_DIR/status.sh $fuzzer --detail"
   elif [[ "$oom_count" -gt 0 || "$timeout_count" -gt 0 ]]; then
-    action="find $artifact_dir -maxdepth 1 -type f \\( -name 'oom-*' -o -name 'timeout-*' \\) -print"
+    printf -v action 'find %q -maxdepth 1 -type f \( -name %q -o -name %q \) -print' \
+      "$artifact_dir" "${artifact_stem}oom-*" "${artifact_stem}timeout-*"
   elif [[ "$slow_count" -gt 0 ]]; then
-    action="find $artifact_dir -maxdepth 1 -type f -name 'slow-unit-*' -print"
+    printf -v action 'find %q -maxdepth 1 -type f -name %q -print' \
+      "$artifact_dir" "${artifact_stem}slow-unit-*"
   elif [[ "$status" == "STALE" ]]; then
     action="$SCRIPT_DIR/stop.sh $fuzzer --reap"
   elif [[ "$status" == "STOPPED" ]]; then
@@ -194,10 +241,13 @@ collect_status() {
     action="$SCRIPT_DIR/start.sh $fuzzer"
   fi
 
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-    "$fuzzer" "$status" "$pid" "$runtime" "$corpus_count" "$artifact_count" \
-    "$crash_count" "$leak_count" "$oom_count" "$timeout_count" "$slow_count" \
-    "$other_count" "$profraw_count" "$corpus" "$run_dir" "$event" "$action" "$warn"
+  fields=(
+    "$fuzzer" "$status" "$pid" "$runtime" "$corpus_count" "$artifact_count"
+    "$crash_count" "$leak_count" "$oom_count" "$timeout_count" "$slow_count"
+    "$other_count" "$profraw_count" "$mutator_state" "$corpus" "$artifact_prefix"
+    "$profile_file" "$run_dir" "$event" "$action" "$warn"
+  )
+  (IFS="$STATUS_SEPARATOR"; printf '%s\n' "${fields[*]}")
 }
 
 STATUSES=()
@@ -213,31 +263,32 @@ if [[ "$JSON" -eq 1 ]]; then
   echo '{"schema_version":1,"fuzzers":['
   first=1
   for row in "${STATUSES[@]}"; do
-    IFS=$'\t' read -r fuzzer status pid runtime corpus_count artifact_count crash_count leak_count oom_count timeout_count slow_count other_count profraw_count corpus run_dir event action warn <<< "$row"
+    IFS="$STATUS_SEPARATOR" read -r fuzzer status pid runtime corpus_count artifact_count crash_count leak_count oom_count timeout_count slow_count other_count profraw_count mutator_state corpus artifact_prefix profile_file run_dir event action warn <<< "$row"
     [[ "$first" -eq 0 ]] && echo ','
     first=0
-    printf '  {"name":"%s","state":"%s","pid":"%s","runtime":"%s","corpus_count":%s,"artifacts":{"total":%s,"crash":%s,"leak":%s,"oom":%s,"timeout":%s,"slow_unit":%s,"other":%s},"profraw_count":%s,"corpus":"%s","run_dir":"%s","latest_event":"%s","action":"%s","warning":"%s"}' \
+    printf '  {"name":"%s","state":"%s","pid":"%s","runtime":"%s","corpus_count":%s,"artifacts":{"total":%s,"crash":%s,"leak":%s,"oom":%s,"timeout":%s,"slow_unit":%s,"other":%s},"profraw_count":%s,"mutator":"%s","corpus":"%s","artifact_prefix":"%s","profile_file":"%s","run_dir":"%s","latest_event":"%s","action":"%s","warning":"%s"}' \
       "$(json_escape "$fuzzer")" "$(json_escape "$status")" "$(json_escape "$pid")" "$(json_escape "$runtime")" \
       "$corpus_count" "$artifact_count" "$crash_count" "$leak_count" "$oom_count" "$timeout_count" "$slow_count" "$other_count" "$profraw_count" \
-      "$(json_escape "$corpus")" "$(json_escape "$run_dir")" "$(json_escape "$event")" "$(json_escape "$action")" "$(json_escape "$warn")"
+      "$(json_escape "$mutator_state")" "$(json_escape "$corpus")" "$(json_escape "$artifact_prefix")" "$(json_escape "$profile_file")" \
+      "$(json_escape "$run_dir")" "$(json_escape "$event")" "$(json_escape "$action")" "$(json_escape "$warn")"
   done
   echo ''
   echo ']}'
   exit 0
 fi
 
-printf "%-32s %-11s %8s %10s %9s %31s %7s\n" "Fuzzer" "State" "PID" "Runtime" "Corpus" "Artifacts c/l/o/t/s/other" "Profraw"
-printf "%-32s %-11s %8s %10s %9s %31s %7s\n" "------" "-----" "---" "-------" "------" "---------------------------" "-------"
+printf "%-32s %-11s %8s %10s %9s %31s %7s %-10s\n" "Fuzzer" "State" "PID" "Runtime" "Corpus" "Artifacts c/l/o/t/s/other" "Profraw" "Mutator"
+printf "%-32s %-11s %8s %10s %9s %31s %7s %-10s\n" "------" "-----" "---" "-------" "------" "---------------------------" "-------" "-------"
 for row in "${STATUSES[@]}"; do
-  IFS=$'\t' read -r fuzzer status pid runtime corpus_count artifact_count crash_count leak_count oom_count timeout_count slow_count other_count profraw_count corpus run_dir event action warn <<< "$row"
-  printf "%-32s %-11s %8s %10s %9s %5s/%s/%s/%s/%s/%-5s %7s\n" \
+  IFS="$STATUS_SEPARATOR" read -r fuzzer status pid runtime corpus_count artifact_count crash_count leak_count oom_count timeout_count slow_count other_count profraw_count mutator_state corpus artifact_prefix profile_file run_dir event action warn <<< "$row"
+  printf "%-32s %-11s %8s %10s %9s %5s/%s/%s/%s/%s/%-5s %7s %-10s\n" \
     "$fuzzer" "$status" "$pid" "$runtime" "$corpus_count" \
-    "$crash_count" "$leak_count" "$oom_count" "$timeout_count" "$slow_count" "$other_count" "$profraw_count"
+    "$crash_count" "$leak_count" "$oom_count" "$timeout_count" "$slow_count" "$other_count" "$profraw_count" "$mutator_state"
 done
 
 echo ""
 for row in "${STATUSES[@]}"; do
-  IFS=$'\t' read -r fuzzer status pid runtime corpus_count artifact_count crash_count leak_count oom_count timeout_count slow_count other_count profraw_count corpus run_dir event action warn <<< "$row"
+  IFS="$STATUS_SEPARATOR" read -r fuzzer status pid runtime corpus_count artifact_count crash_count leak_count oom_count timeout_count slow_count other_count profraw_count mutator_state corpus artifact_prefix profile_file run_dir event action warn <<< "$row"
   if [[ "$status" == "STALE" || "$crash_count" -gt 0 || "$leak_count" -gt 0 || "$oom_count" -gt 0 || "$timeout_count" -gt 0 || "$slow_count" -gt 0 || -n "$warn" ]]; then
     echo "[$fuzzer] $status"
     [[ -n "$warn" ]] && echo "  [WARN] $warn"
@@ -250,13 +301,15 @@ done
 
 if [[ "$DETAIL" -eq 1 ]]; then
   for row in "${STATUSES[@]}"; do
-    IFS=$'\t' read -r fuzzer status pid runtime corpus_count artifact_count crash_count leak_count oom_count timeout_count slow_count other_count profraw_count corpus run_dir event action warn <<< "$row"
+    IFS="$STATUS_SEPARATOR" read -r fuzzer status pid runtime corpus_count artifact_count crash_count leak_count oom_count timeout_count slow_count other_count profraw_count mutator_state corpus artifact_prefix profile_file run_dir event action warn <<< "$row"
     echo "[$fuzzer] $status"
     echo "  PID:       $pid"
     echo "  Runtime:   $runtime"
     echo "  Corpus:    $corpus_count files ($corpus)"
     echo "  Artifacts: total=$artifact_count crash=$crash_count leak=$leak_count oom=$oom_count timeout=$timeout_count slow-unit=$slow_count other=$other_count"
-    echo "  Profraw:   $profraw_count"
+    echo "  Prefix:    $artifact_prefix"
+    echo "  Profraw:   $profraw_count ($profile_file)"
+    echo "  Mutator:   $mutator_state"
     echo "  Log:       $run_dir/current.log"
     [[ -n "$event" ]] && echo "  Event:     $event"
     [[ -n "$warn" ]] && echo "  Warning:   $warn"

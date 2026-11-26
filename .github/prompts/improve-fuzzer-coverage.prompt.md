@@ -36,6 +36,12 @@ same initial corpus, target binary, runtime, and worker count in a separate
 the experiment by new edges per hour and source coverage, and do not use the
 ICC mutator on media, text, configuration, or bundled-input lanes.
 
+CFL address and memory profile harnesses link the same structured mutator
+automatically. Use `CFL_ICC_PROFILE_MUTATOR_FUZZERS` as the target inventory,
+confirm LibFuzzer reports the custom callback at startup, and keep
+`icc_profile_binary.dict` selected. Do not extend it to JSON, XML, Cube, media,
+or deterministic TSan replay targets.
+
 Before changing ProfilePlot coverage, preserve the A/B split: CFL renders all
 enumerated in-memory descriptors, while AFL covers the real CLI's `list`,
 `graph chroma:xy`, and `raster clut:A2B0 OUT.raw` modes. Validate the shared

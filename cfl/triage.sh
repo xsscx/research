@@ -7,6 +7,7 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CFL_ROOT="${CFL_ROOT:-$REPO_ROOT/cfl}"
 SANITIZER="memory"
 TIMEOUT_SEC="${CFL_TRIAGE_TIMEOUT:-60}"
+REPLAY_SECONDS="${CFL_TRIAGE_SECONDS:-10}"
 MARK=0
 MARK_DIR=""
 FUZZER_INPUT=""
@@ -15,9 +16,10 @@ ARTIFACT=""
 source "$CFL_ROOT/fuzzers.sh"
 
 usage() {
-    echo "Usage: $0 [--sanitizer memory] [--timeout N] [--mark] [--mark-dir DIR] <fuzzer> <artifact>"
+    echo "Usage: $0 [--sanitizer memory|thread] [--timeout N] [--seconds N] [--mark] [--mark-dir DIR] <fuzzer> <artifact>"
     echo ""
-    echo "Currently supported independent tool confirmation: icc_applynamedcmm_fuzzer"
+    echo "Memory independently confirms icc_applynamedcmm_fuzzer with an unpatched tool."
+    echo "Thread deterministically replays one artifact and does not independently confirm it."
 }
 
 require_value() {
@@ -41,6 +43,15 @@ while [[ $# -gt 0 ]]; do
                 exit 2
             fi
             TIMEOUT_SEC="$2"
+            shift 2
+            ;;
+        --seconds)
+            require_value "$1" "${2:-}"
+            if [[ ! "$2" =~ ^[1-9][0-9]*$ ]]; then
+                echo "ERROR: --seconds requires a positive integer" >&2
+                exit 2
+            fi
+            REPLAY_SECONDS="$2"
             shift 2
             ;;
         --mark)
@@ -80,16 +91,61 @@ if [[ -z "$FUZZER_INPUT" || -z "$ARTIFACT" ]]; then
     usage >&2
     exit 2
 fi
-if [[ "$SANITIZER" != "memory" ]]; then
-    echo "ERROR: independent CFL confirmation currently requires --sanitizer memory" >&2
-    exit 2
-fi
+case "$SANITIZER" in
+    memory|msan) SANITIZER=memory ;;
+    thread|tsan) SANITIZER=thread ;;
+    *) echo "ERROR: --sanitizer must be memory or thread" >&2; exit 2 ;;
+esac
 if [[ ! -f "$ARTIFACT" ]]; then
     echo "ERROR: artifact not found: $ARTIFACT" >&2
     exit 1
 fi
 
 FUZZER="$(cfl_normalize_fuzzer "$FUZZER_INPUT" 2>/dev/null || true)"
+if [[ -z "$FUZZER" ]]; then
+    echo "ERROR: unknown CFL fuzzer: $FUZZER_INPUT" >&2
+    exit 2
+fi
+
+if [[ "$SANITIZER" == "thread" ]]; then
+    if [[ "$MARK" -eq 1 ]]; then
+        echo "ERROR: --mark requires independent MSan tool confirmation" >&2
+        exit 2
+    fi
+    FUZZER_BIN="${CFL_FUZZER_BIN:-$CFL_ROOT/bin-tsan/$FUZZER}"
+    if [[ ! -x "$FUZZER_BIN" ]]; then
+        echo "ERROR: executable not found: $FUZZER_BIN" >&2
+        echo "Build it with: ./cfl/build.sh --sanitizer thread --keep-iccdev" >&2
+        exit 1
+    fi
+    if ! nm "$FUZZER_BIN" 2>/dev/null | grep '__tsan_init' >/dev/null; then
+        echo "ERROR: executable is not TSan-instrumented: $FUZZER_BIN" >&2
+        exit 1
+    fi
+
+    TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cfl-triage-tsan.XXXXXX")"
+    trap 'rm -rf "$TMP_DIR"' EXIT
+    mkdir "$TMP_DIR/corpus"
+    cp "$ARTIFACT" "$TMP_DIR/corpus/input"
+    TSAN_LOG="$TMP_DIR/tsan.log"
+    TSAN_OPTIONS_VALUE="halt_on_error=1:history_size=7"
+    set +e
+    TSAN_OPTIONS="$TSAN_OPTIONS_VALUE" \
+        timeout --kill-after=10s "$((REPLAY_SECONDS + TIMEOUT_SEC))s" \
+        "$FUZZER_BIN" "$REPLAY_SECONDS" "$TMP_DIR/corpus" >"$TSAN_LOG" 2>&1
+    TSAN_EXIT=$?
+    set -e
+    if grep -Eq 'WARNING: ThreadSanitizer:|SUMMARY: ThreadSanitizer:' "$TSAN_LOG"; then
+        echo "[REPRODUCED] CFL TSan replay reports a thread-safety finding (exit $TSAN_EXIT)"
+        grep -E -m 2 'WARNING: ThreadSanitizer:|SUMMARY: ThreadSanitizer:' "$TSAN_LOG" | sed 's/^/  /'
+        echo "Artifact remains unmarked until an independent reproduction is available."
+        exit 0
+    fi
+    echo "[NOT REPRODUCED] CFL TSan replay reports no thread-safety finding (exit $TSAN_EXIT)"
+    tail -n 5 "$TSAN_LOG" | sed 's/^/  /'
+    exit 1
+fi
+
 if [[ "$FUZZER" != "icc_applynamedcmm_fuzzer" ]]; then
     echo "ERROR: no verified standalone-tool mapping for: ${FUZZER:-$FUZZER_INPUT}" >&2
     exit 2

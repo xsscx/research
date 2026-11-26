@@ -38,3 +38,8 @@ queue filenames for campaign attribution.
 
 The built shared object, AFL queues, logs, and campaign statistics are runtime
 artifacts and must not be committed.
+
+CFL address and memory profile harnesses compile this implementation directly
+with the adapter in `cfl/icc_profile_custom_mutator.cpp`. Their canonical target
+inventory is `CFL_ICC_PROFILE_MUTATOR_FUZZERS` in `cfl/fuzzers.sh`; media and
+text formats and deterministic TSan replay remain excluded.
