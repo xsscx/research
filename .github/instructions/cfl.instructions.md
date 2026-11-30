@@ -136,6 +136,16 @@ cd cfl && ./build.sh --refresh-iccdev
   actual corpus file; use RSS and timeout limits for resource control and
   include large real inputs when required.
 - Use `LLVM_PROFILE_FILE=/dev/null` when coverage files are not needed.
+- LibFuzzer multi-process mode requires both `-jobs=N` and `-workers=N`.
+  `-workers=N` alone does not enable it. Prefer `start.sh` or `fuzz-local.sh`,
+  which pair the flags and report seed counts before execution.
+- Treat `files found` through `INITED` as seed ingestion, not mutation. If a
+  stopped run has executed fewer units than the seed-file count and has no
+  `INITED` line, merge or narrow the target corpus before judging throughput or
+  coverage.
+- A timeout reported far above its configured value can reflect delayed VM or
+  WSL timer delivery. Replay the exact artifact in isolation and classify the
+  measured replay, sanitizer output, and stack path separately.
 - Treat OOM and timeout files as evidence candidates, not automatic commits.
 - Keep CFL work code-first: do not add regression C/C++ sources, CTest targets,
   synthetic fixtures, test-only harnesses, or new validation scripts. Fix the

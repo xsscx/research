@@ -45,6 +45,13 @@ itself may otherwise fall back to 1 MiB.
 Use `LLVM_PROFILE_FILE=/dev/null` unless you are collecting coverage. For
 coverage runs, set `LLVM_PROFILE_FILE="$CFL_PROFRAW/<fuzzer>_%m_%p.profraw"`.
 
+For parallel direct-binary runs, pass both `-jobs=N` and `-workers=N`.
+LibFuzzer does not start its multi-process driver for `-workers=N` alone. The
+run has not reached mutation until it prints `INITED`; pulses while it is still
+below the reported seed-file count are seed execution. Prefer `start.sh` or
+`fuzz-local.sh` for long runs because they pair the parallel flags and print
+the seed-corpus inventory up front.
+
 ## Per-Fuzzer One-Liners
 
 Replace `<artifact>` with a crash, leak, OOM, timeout, or slow-unit file from

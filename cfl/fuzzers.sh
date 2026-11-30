@@ -52,6 +52,16 @@ cfl_list_fuzzers() {
   printf '%s\n' "${CFL_FUZZERS[@]}"
 }
 
+cfl_corpus_stats() {
+  local corpus_dir="$1"
+
+  find "$corpus_dir" -maxdepth 1 -type f -printf '%s\n' 2>/dev/null |
+    awk '
+      { files++; bytes += $1; if ($1 > largest) largest = $1 }
+      END { printf "%d %.0f %.0f\n", files, bytes, largest }
+    '
+}
+
 cfl_fuzzer_is_qa_only() {
   case "$1" in
     icc_cfg_fuzzer) return 0 ;;

@@ -915,8 +915,8 @@ afl_configure_target() {
             SEED_FILE_TYPE_REGEX='^(color profile|ColorSync color profile|data)'
             case "$target" in
                 dump-diag)
-                    TARGET_NOTE="Diagnostic dump lane: exercises --diag size/load tracing with validation enabled."
-                    AFL_ARGS=("--diag" "-v" "100" "@@" "ALL")
+                    TARGET_NOTE="Diagnostic dump lane: exercises --diag size/load tracing and all-tag description without exhaustively formatting CLUT cells."
+                    AFL_ARGS=("--diag" "-v" "75" "@@" "ALL")
                     ;;
                 dump-read)
                     SEED_MAX_BYTES=8192
@@ -927,7 +927,8 @@ afl_configure_target() {
                     AFL_ARGS=("--read" "-v" "100" "@@" "ALL")
                     ;;
                 *)
-                    AFL_ARGS=("-v" "100" "@@" "ALL")
+                    TARGET_NOTE="Dump lane: validates and describes every tag at the highest verbosity that does not exhaustively format attacker-sized CLUT cells; dump-read retains the focused full-detail lane."
+                    AFL_ARGS=("-v" "75" "@@" "ALL")
                     ;;
             esac
             ;;

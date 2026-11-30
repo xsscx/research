@@ -15,6 +15,12 @@ check `/api/health` plus
 `/api/tools` when REST is in scope. Discover capabilities from the runtime; do
 not assume a fixed tool count.
 
+When `TARGET` is a CFL PAWG slow unit, use the artifact-review branch of the
+skill. Do not add unrelated container, MCP, or REST work. Record whether the
+campaign reached `INITED`, whether both `-jobs` and `-workers` were present,
+and the exact isolated replay time. A delayed VM timer is not an input timeout
+without a matching isolated binary replay.
+
 Report:
 
 - source revision and worktree state

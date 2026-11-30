@@ -195,6 +195,18 @@ Persistent mode remains future work because it requires upstream tool changes.
 The checked-in ICC custom mutator is compiled as a shared object and rebuilds
 profile structure after mutation; see [mutators/README.md](mutators/README.md).
 
+Address-sanitizer `triage.sh` selects the canonical upstream tool by default.
+Memory and thread modes retain their dedicated sanitizer binaries. A plain hang
+is actionable only after two consecutive direct replays time out;
+`AFL_TRIAGE_HANG_REPEATS` can raise or lower that count. Use
+`AFL_TRIAGE_CANONICAL_BUILD=0` only for a deliberate second replay against the
+local AFL binary.
+
+The broad `dump` and `dump-diag` lanes use `-v 75`: every tag is still parsed
+and described, but the legacy `>75` CLUT-cell expansion is not entered. The
+focused `dump-read` lane keeps `-v 100` and an 8 KiB seed ceiling so exhaustive
+cell-formatting coverage remains available at bounded cost.
+
 Current mode-specific lanes cover the newer CLI surfaces that are otherwise
 fixed before mutation: `fromjson-noid`, `tiffdump-ifd`, `tiffdump-list`,
 `specseptotiff-tiles`, and `specseptotiff-bigtiff`. `heifdump-extract` uses a

@@ -19,6 +19,10 @@ current upstream checkout as the interface source of truth.
 
 ## Workflow
 
+Select only the steps relevant to the request. A CFL PAWG artifact review does
+not require container, MCP, or REST validation unless those surfaces are also
+in scope.
+
 1. Record the research and upstream revisions plus both worktree states. Do not
    overwrite a dirty checkout or force-update it.
 2. Read the current upstream `Tools/CmdLine/IccPawgReport/Readme.md`,
@@ -36,6 +40,24 @@ current upstream checkout as the interface source of truth.
    Use broad registry scans only when the request requires them.
 8. Report the discovered capabilities, unavailable optional features, exact
    revisions/digests, exit codes, and sanitizer or signal evidence.
+
+## CFL PAWG artifact review
+
+1. Record the artifact SHA-1, SHA-256, byte length, declared ICC length, and
+   originating CFL and iccDEV revisions.
+2. Replay the exact bytes directly with `icc_pawgreport_fuzzer -runs=1`, an
+   outer wall bound, and `LLVM_PROFILE_FILE=/dev/null` unless profiling is the
+   purpose of the run.
+3. Distinguish seed ingestion from mutation. `files found` through `INITED` is
+   startup execution; a stopped run below the seed count did not fuzz yet.
+4. LibFuzzer needs both `-jobs=N` and `-workers=N` for multi-process mode.
+   Record the parent `Running N workers` line rather than trusting a lone flag.
+5. Treat a slow-unit or timeout value far above the configured timeout as host
+   timer evidence until isolated replay confirms input cost. Report the replay
+   time and sanitizer result separately from the campaign marker.
+6. Preserve a runtime artifact only when its behavior is deterministic and the
+   repository tracking policy justifies the size; otherwise record hashes and
+   the stable external path in the analysis report.
 
 ## Invariants
 

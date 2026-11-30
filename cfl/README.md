@@ -378,6 +378,20 @@ filesystem boundary can turn filesystem latency into misleading slow units.
 Each worker uses unique temporary filenames; do not replace them with a shared
 fixed path.
 
+LibFuzzer enables its multi-process driver only when both `-jobs=N` and
+`-workers=N` are positive. A raw command with only `-workers=16` still runs one
+fuzzing process. Prefer the launchers, which always emit the paired flags and
+print the resolved job, worker, and seed-corpus counts before launch. In a raw
+log, the parent driver also prints `Running N workers`; its absence means the
+multi-process driver did not start.
+
+Seed execution is a separate startup phase. `files found` and `seed corpus`
+are followed by execution of every seed before LibFuzzer prints `INITED` and
+begins mutation. If a run is stopped with fewer executed units than seed files
+and no `INITED` line, it did not fuzz yet. A large union corpus can therefore
+spend hours parsing inputs while reporting `new_units_added: 0`; merge it into
+the target-specific corpus before a long campaign.
+
 The launchers expose the full campaign envelope, so an AddressSanitizer A/B
 run does not need a hand-maintained raw LibFuzzer command. These two examples
 match the PAWG and row settings used for long remote runs while retaining safe

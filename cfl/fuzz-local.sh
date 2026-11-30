@@ -280,6 +280,7 @@ for f in "${FUZZERS[@]}"; do
   if [[ "$INSTALL_SEEDS" -eq 1 ]]; then
     cfl_install_curated_seeds "$SCRIPT_DIR" "$f" "$corpus"
   fi
+  read -r CORPUS_FILES CORPUS_BYTES CORPUS_LARGEST < <(cfl_corpus_stats "$corpus")
 
   dict=""
   if [[ "$SANITIZER_MODE" != "thread" ]]; then
@@ -335,6 +336,7 @@ for f in "${FUZZERS[@]}"; do
   MUTATOR_STATE="$(cfl_profile_mutator_state "$f" "$SANITIZER_MODE" "$BIN_DIR/$f")"
 
   echo "[${TOTAL}/${#FUZZERS[@]}] $f jobs=$JOBS workers=$WORKERS time=${FUZZ_SECONDS}s timeout=${FUZZER_TIMEOUT}s rss=${FUZZER_RSS}MB max_len=${FUZZER_MAX_LEN} dict=$(basename "${dict:-none}") mutator=$MUTATOR_STATE"
+  echo "    Seeds: files=$CORPUS_FILES bytes=$CORPUS_BYTES largest=$CORPUS_LARGEST; seed execution precedes mutation"
 
   export FUZZ_TMPDIR="$work_dir"
   rc=0

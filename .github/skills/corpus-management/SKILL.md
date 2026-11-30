@@ -54,6 +54,13 @@ ASAN_OPTIONS=detect_leaks=0 LLVM_PROFILE_FILE=/dev/null \
 cd cfl && ./fuzz-local.sh -t 60 -w 1 dump
 ```
 
+For direct LibFuzzer commands, parallel mode requires both `-jobs=N` and
+`-workers=N`; `-workers=N` alone remains single-process. Do not call a campaign
+active until its log prints `INITED`. Before that marker, pulses are seed
+execution, and `new_units_added: 0` does not describe mutation progress. Use a
+target-specific merged corpus instead of making each campaign rescan a large
+cross-target union.
+
 Special flags: `icc_link_fuzzer` needs `quarantine_size_mb=256`.
 
 `fuzz-local.sh` copies the pure ICC fixtures from `cfl/seeds-applynamedcmm/`
@@ -132,6 +139,8 @@ Compare file counts (local must be >= source) before swapping directories.
   artifacts.
 - After rebuilding fuzzers, ALL old profraw is invalid (binary hash mismatch)
 - Use `${fuzzer_name}_%m_%p.profraw` naming (not just `%m.profraw`)
+- Pair LibFuzzer `-jobs` and `-workers`; never infer parallelism from a
+  `-workers` flag alone
 - ALL batch operations MUST use all available CPU cores
 - Use existing `.github/scripts/corpus-merge.sh` -- do NOT create custom scripts
 - Only corpus dirs matching `cfl/fuzzers.sh` are runnable; `corpus-xml` is a staging area
@@ -161,7 +170,9 @@ Compare file counts (local must be >= source) before swapping directories.
   `icc_profile_binary.dict` selection aligned. Do not extend it to JSON, XML,
   Cube, media-carrier, or deterministic TSan replay lanes.
 - Replay `fromxml-includes` from its staged support working directory. Use the
-  AFL triage/map/minimize helpers so relative TXT/XML includes resolve. JSON
+  AFL triage/map/minimize helpers so relative TXT/XML includes resolve. AFL
+  triage selects the canonical build and requires two consecutive timeouts for
+  plain hangs. JSON
   `-cfg` lanes must use their isolated `afl/work/<target>/root` directory so
   fuzzed output names cannot litter the repository root.
 - `applyprofiles-hybrid-pcc` has one known-compatible PCC seed and a slow full

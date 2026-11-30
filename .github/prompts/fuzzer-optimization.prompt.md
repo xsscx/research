@@ -54,10 +54,13 @@ For each uncovered line, determine:
 ### Step 4: Measure
 ```bash
 # 30-60s verification run
-ASAN_OPTIONS=detect_leaks=0 LLVM_PROFILE_FILE=/dev/null \
-  bin/<fuzzer> -max_total_time=30 corpus-<fuzzer>/ 2>&1 | grep "INITED\|DONE\|NEW"
+cd cfl && ./fuzz-local.sh -t 30 -w 1 <fuzzer-or-alias>
 # Compare "cov:" value before and after
 ```
+
+Require an `INITED` line before treating the run as coverage-guided mutation.
+Pulses before `INITED` are seed execution. For any direct parallel command,
+pass both `-jobs=N` and `-workers=N`; a workers-only command is single-process.
 
 ### Step 5: Cross-Pollinate from XNU Image Tools
 The `xnuimagetools/` pipeline generates TIFF/PNG/JPEG images with embedded ICC profiles
@@ -237,7 +240,7 @@ When a fuzzer produces a `timeout-*` artifact:
 
 1. **Verify with upstream tool** (CRITICAL -- use `iccDEV/Build/Tools/`, NOT `cfl/iccDEV/`):
    ```bash
-   LD_LIBRARY_PATH=iccDEV/Build/IccProfLib:iccDEV/Build/IccXML \
+   LLVM_PROFILE_FILE=/dev/null ASAN_OPTIONS=detect_leaks=0 \
      timeout 30 iccDEV/Build/Tools/IccDumpProfile/iccDumpProfile <timeout-file>
    ```
    If the upstream tool also hangs -> **upstream algorithmic bug** (report + patch).
@@ -264,7 +267,7 @@ When a fuzzer produces a `timeout-*` artifact:
    clang++ ... icc_<name>_fuzzer.cpp ... -o bin/icc_<name>_fuzzer
    # e) Verify fix
    LLVM_PROFILE_FILE=/dev/null ASAN_OPTIONS=detect_leaks=0 \
-     timeout 30 cfl/bin/icc_<name>_fuzzer <timeout-file>
+     timeout 30 cfl/bin/icc_<name>_fuzzer -runs=1 <timeout-file>
    # f) Copy to SSD
    cp cfl/bin/icc_<name>_fuzzer /mnt/g/fuzz-ssd/bin/
    ```

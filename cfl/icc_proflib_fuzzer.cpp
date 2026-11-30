@@ -28,6 +28,36 @@
 
 namespace {
 
+class BoundedDescribeSink : public IDescribeSink {
+public:
+    explicit BoundedDescribeSink(size_t max_bytes)
+        : m_remaining(max_bytes), m_written(0) {}
+
+    void Write(const char *data, std::size_t len) override {
+        if (!data || !len || !m_remaining)
+            return;
+
+        const size_t accepted = len < m_remaining ? len : m_remaining;
+        m_written += accepted;
+        m_remaining -= accepted;
+    }
+
+    bool ShouldContinue() override {
+        return m_remaining != 0;
+    }
+
+    size_t BytesWritten() const {
+        return m_written;
+    }
+
+private:
+    size_t m_remaining;
+    size_t m_written;
+};
+
+static constexpr size_t kMaxDescribeBytesPerTag = 1024 * 1024;
+static constexpr size_t kMaxDescribeItemsPerTag = 4096;
+
 std::unique_ptr<CIccProfile> OpenProfile(const uint8_t *data, size_t size,
                                          uint8_t mode,
                                          std::string &report) {
@@ -69,9 +99,21 @@ void ExerciseProfile(CIccProfile &profile, uint8_t mode,
         if (!tag)
             continue;
 
-        std::string description;
         std::string tag_report;
-        tag->Describe(description, verbosity);
+        if (mode == 3) {
+            DescribeOptions options;
+            options.max_clut_cells_per_tag = kMaxDescribeItemsPerTag;
+            options.max_curve_points = kMaxDescribeItemsPerTag;
+            options.max_total_bytes = kMaxDescribeBytesPerTag;
+            BoundedDescribeSink sink(kMaxDescribeBytesPerTag);
+            tag->Describe(sink, options);
+            volatile size_t described_bytes = sink.BytesWritten();
+            (void)described_bytes;
+        }
+        else {
+            std::string description;
+            tag->Describe(description, verbosity);
+        }
         tag->Validate(icGetSigPath(entry.TagInfo.sig), tag_report, &profile);
         (void)tag->GetType();
         (void)tag->IsArrayType();

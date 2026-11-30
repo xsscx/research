@@ -553,9 +553,14 @@ Locally retained findings with exact replay commands are recorded in
 
 Timeout-only artifacts are not automatically actionable. `afl/triage.sh`
 separates `TIMEOUT`, `TIMEOUT_WITH_SANITIZER`, `SANITIZER`, `SIGNAL`,
-`SOFT_FAIL`, and `CLEAN`. For stricter hang replay, set
-`AFL_TRIAGE_HANG_REPEATS=N`. Set `AFL_TRIAGE_MARK_TIMEOUTS=0` to avoid marking
-plain timeout-only inputs while still preserving sanitizer and signal findings.
+`SOFT_FAIL`, and `CLEAN`. Address-sanitizer triage selects the canonical
+upstream build by default; memory triage uses its independent MSan build, and
+thread triage uses the selected TSan build. Plain hangs must time out twice
+consecutively; override that count with
+`AFL_TRIAGE_HANG_REPEATS=N`. Set `AFL_TRIAGE_CANONICAL_BUILD=0` only for an
+intentional local AFL-patch replay, and set `AFL_TRIAGE_MARK_TIMEOUTS=0` to
+avoid marking plain timeout-only inputs while still preserving sanitizer and
+signal findings.
 Tool scratch paths default under `afl/tmp`; override with `AFL_TMP_ROOT` only
 when a run needs a different local scratch directory.
 
@@ -563,8 +568,15 @@ when a run needs a different local scratch directory.
 ASAN_OPTIONS=detect_leaks=0,halt_on_error=1,abort_on_error=1 \
 UBSAN_OPTIONS=halt_on_error=1,print_stacktrace=1 \
 LD_LIBRARY_PATH=iccDEV/Build/IccProfLib:iccDEV/Build/IccXML \
-  iccDEV/Build/Tools/IccDumpProfile/iccDumpProfile path/to/input.icc ALL
+  timeout 30 iccDEV/Build/Tools/IccDumpProfile/iccDumpProfile \
+  path/to/input.icc ALL
 ```
+
+The broad `dump` and `dump-diag` lanes use verbosity 75, which is the highest
+legacy level that does not enumerate every CLUT cell. `dump-read` preserves
+verbosity 100 behind its focused 8 KiB seed ceiling. This keeps exhaustive
+CLUT formatting reachable without making the broad one-megabyte lanes spend
+most of their budget building output.
 
 ## Notes
 

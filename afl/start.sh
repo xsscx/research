@@ -929,10 +929,15 @@ if [[ -f "$DICT" ]]; then
     cp "$DICT" "$AFL_DIR/${TARGET}.dict"
 fi
 
-SEED_COUNT=$(find "$AFL_DIR/input" -mindepth 1 -maxdepth 1 -type f 2>/dev/null | wc -l)
+ACTIVE_INPUT_DIR="${AFL_INPUT_DIR:-$AFL_DIR/input}"
+read -r SEED_COUNT SEED_TOTAL_BYTES SEED_LARGEST_BYTES < <(
+    find "$ACTIVE_INPUT_DIR" -mindepth 1 -maxdepth 1 -type f -printf '%s\n' 2>/dev/null |
+        awk '{ count++; total += $1; if ($1 > largest) largest = $1 }
+             END { printf "%d %d %d\n", count, total, largest }'
+)
 echo "[*] Target:     $TARGET"
 echo "[*] Binary:     $BINARY"
-echo "[*] Seeds:      $SEED_COUNT files"
+echo "[*] Seeds:      $SEED_COUNT files, $SEED_TOTAL_BYTES bytes total, $SEED_LARGEST_BYTES bytes largest"
 if [[ -n "$DICT" ]]; then
     echo "[*] Dictionary: $(basename "$DICT")"
 else

@@ -15,7 +15,7 @@ TARGET=""
 TRIAGE_JOBS="${AFL_TRIAGE_JOBS:-$(nproc 2>/dev/null || echo 1)}"
 TRIAGE_TIMEOUT="${AFL_TRIAGE_TIMEOUT:-15}"
 TRIAGE_HANG_TIMEOUT="${AFL_TRIAGE_HANG_TIMEOUT:-30}"
-TRIAGE_HANG_REPEATS="${AFL_TRIAGE_HANG_REPEATS:-1}"
+TRIAGE_HANG_REPEATS="${AFL_TRIAGE_HANG_REPEATS:-2}"
 TRIAGE_MARK_TIMEOUTS="${AFL_TRIAGE_MARK_TIMEOUTS:-1}"
 
 source "$REPO_ROOT/afl/targets.sh"
@@ -141,6 +141,7 @@ select_replay_binary() {
     local tool_dir
     local canonical_bin
     local canonical_msan_build
+    local use_canonical="${AFL_TRIAGE_CANONICAL_BUILD:-}"
 
     tool_name="$(basename "$BINARY")"
     if [[ "$REPLAY_SANITIZER" == "memory" ]] &&
@@ -157,7 +158,15 @@ select_replay_binary() {
         return
     fi
 
-    if [[ "${AFL_TRIAGE_CANONICAL_BUILD:-0}" != "1" && -x "$BINARY" ]]; then
+    if [[ -z "$use_canonical" ]]; then
+        if [[ "$REPLAY_SANITIZER" == "address" ]]; then
+            use_canonical=1
+        else
+            use_canonical=0
+        fi
+    fi
+
+    if [[ "$use_canonical" != "1" && -x "$BINARY" ]]; then
         UPSTREAM_BIN="$BINARY"
         REPLAY_SOURCE="afl-bin"
         if command -v readelf >/dev/null 2>&1 && readelf -d "$BINARY" 2>/dev/null | grep -q 'Shared library: \[libIcc'; then

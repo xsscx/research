@@ -172,16 +172,27 @@ An AFL crash is actionable only after replay against the intended upstream
 reference build under ASAN/UBSAN. Record the exact tool path, input path,
 arguments, sanitizer options, exit code, and summary.
 
-Use:
+Use `afl/triage.sh`; address-sanitizer triage selects the canonical build by
+default, and plain hangs require two consecutive timeouts. Set
+`AFL_TRIAGE_CANONICAL_BUILD=0` only when deliberately checking the local AFL
+patch stack after canonical triage.
+
+For a one-off direct replay, use:
 
 ```bash
 ASAN_OPTIONS=detect_leaks=0,halt_on_error=1,abort_on_error=1 \
 UBSAN_OPTIONS=halt_on_error=1,print_stacktrace=1 \
 LD_LIBRARY_PATH=iccDEV/Build/IccProfLib:iccDEV/Build/IccXML \
-  iccDEV/Build/Tools/IccDumpProfile/iccDumpProfile path/to/input.icc ALL
+  timeout 30 iccDEV/Build/Tools/IccDumpProfile/iccDumpProfile \
+  path/to/input.icc ALL
 ```
 
 Adjust the tool and arguments to match the AFL target.
+
+The broad `dump` and `dump-diag` lanes use verbosity 75 so they describe all
+tags without exhaustively formatting attacker-sized CLUT cells. The focused
+`dump-read` lane retains verbosity 100 with an 8 KiB seed ceiling for full-cell
+coverage.
 
 For bounded `iccApplyProfiles` sanitizer, Memcheck, or Helgrind validation, use
 the checked-in scripts under `.github/ci/quality-assurance/scripts/`. Keep

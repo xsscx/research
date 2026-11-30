@@ -232,6 +232,9 @@ start_fuzzer() {
   local timeout_value
   local rss_limit
   local max_len
+  local corpus_files
+  local corpus_bytes
+  local corpus_largest
   local asan_options
   local wall_limit
   local cmd=()
@@ -302,6 +305,7 @@ start_fuzzer() {
   if [[ "$INSTALL_SEEDS" -eq 1 ]]; then
     cfl_install_curated_seeds "$SCRIPT_DIR" "$fuzzer" "$corpus"
   fi
+  read -r corpus_files corpus_bytes corpus_largest < <(cfl_corpus_stats "$corpus")
 
   if [[ "$SANITIZER_MODE" != "thread" ]]; then
     if [[ -n "$DICT_OVERRIDE" ]]; then
@@ -356,6 +360,8 @@ start_fuzzer() {
   printf '%s\n' "$profile_file" > "$run_dir/profile-file.txt"
   printf '%s\n' "$tmp_dir" > "$run_dir/tmp-dir.txt"
   printf '%s\n' "$corpus" > "$run_dir/corpus-dir.txt"
+  printf 'files=%s bytes=%s largest=%s\n' \
+    "$corpus_files" "$corpus_bytes" "$corpus_largest" > "$run_dir/corpus-stats.txt"
   printf '%s\n' "${dict:-}" > "$run_dir/dictionary.txt"
   printf '%s\n' "$mutator_state" > "$run_dir/mutator.txt"
   date +%s > "$run_dir/start.time"
@@ -364,6 +370,9 @@ start_fuzzer() {
   if [[ "$FOREGROUND" -eq 1 ]]; then
     echo "[*] Starting $fuzzer in foreground"
     echo "[*] Corpus: $corpus"
+    echo "[*] Seed scan: files=$corpus_files bytes=$corpus_bytes largest=$corpus_largest"
+    echo "[*] Parallel: jobs=$JOBS workers=$WORKERS"
+    echo "[*] Phase: LibFuzzer executes the seed corpus before mutation"
     echo "[*] Options: timeout=$timeout_value rss_limit_mb=$rss_limit max_len=$max_len"
     echo "[*] Dictionary: ${dict:-none}"
     echo "[*] Mutator: $mutator_state"
@@ -387,6 +396,9 @@ start_fuzzer() {
 
   echo "[*] Starting $fuzzer"
   echo "    Corpus: $corpus"
+  echo "    Seeds:  files=$corpus_files bytes=$corpus_bytes largest=$corpus_largest"
+  echo "    Parallel: jobs=$JOBS workers=$WORKERS"
+  echo "    Phase:  seed execution precedes mutation"
   echo "    Options: timeout=$timeout_value rss_limit_mb=$rss_limit max_len=$max_len"
   echo "    Dict:    ${dict:-none}"
   echo "    Mutator: $mutator_state"
