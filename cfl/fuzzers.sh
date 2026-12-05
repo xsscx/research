@@ -218,6 +218,27 @@ cfl_resolve_fuzzers() {
   done | awk '!seen[$0]++'
 }
 
+cfl_shard_fuzzers() {
+  local index="$1"
+  local count="$2"
+  shift 2
+  local ordinal=0
+  local fuzzer
+
+  if [[ ! "$index" =~ ^[0-9]+$ || ! "$count" =~ ^[0-9]+$ ||
+        "$index" -lt 1 || "$count" -lt 1 || "$index" -gt "$count" ]]; then
+    echo "ERROR: shard index must be between 1 and the shard count" >&2
+    return 1
+  fi
+
+  for fuzzer in "$@"; do
+    ordinal=$((ordinal + 1))
+    if [[ $(( (ordinal - 1) % count + 1 )) -eq "$index" ]]; then
+      printf '%s\n' "$fuzzer"
+    fi
+  done
+}
+
 cfl_corpus_dir() {
   local script_dir="$1"
   local fuzzer="$2"

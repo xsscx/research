@@ -409,6 +409,54 @@ target that was still gaining coverage should be resumed without this preset.
 Use `--no-coverage` for a faster stats/maps/triage pass, or `--dry-run` to audit
 the target list before launching campaigns.
 
+For a separate distance-guided A/B lane, build the main target with AFL++
+value-profile hooks. This does not overwrite `afl/bin/` or `afl/bin-cmplog/`:
+
+```bash
+./afl/build.sh --value-profile --clean --keep-iccdev
+AFL_BASE="$PWD/afl/value-profile" ./afl/start.sh pawgreport-fast \
+  --fresh --mode value-profile
+```
+
+`value-profile` uses the isolated `afl/bin-value-profile/` build, rare-edge
+power scheduling, and `-r -1` so distance guidance activates only after a
+minimized queue is starved. Use `--value-profile-after 0` for a bounded A/B
+that measures guidance from startup. Do not use starvation activation on an
+oversized queue with pending entries: it may never activate. The launcher
+refuses `-r` with a binary that lacks the value-profile build marker.
+
+### VM fleet corpus exchange
+
+Stop the matching engine before publishing. From each VM, publish an immutable
+content-addressed snapshot with the distro identity, not a cloned hostname:
+
+```bash
+cd ~/research
+./.github/scripts/fuzz-fleet-corpus.sh publish --engine afl \
+  --node U2 --hub /mnt/f/iccdev-fuzz-fleet pawgreport
+```
+
+On the Ubuntu-26.04 coordinator, stage one target from the latest snapshot of
+each node, minimize the union, and publish the optimized generation:
+
+```bash
+work=$(mktemp -d)
+./.github/scripts/fuzz-fleet-corpus.sh stage --engine afl \
+  --hub /mnt/f/iccdev-fuzz-fleet --out "$work/staged" pawgreport
+./afl/minimize.sh pawgreport --source-dir "$work/staged/pawgreport" \
+  --out "$work/pawgreport-cmin"
+./.github/scripts/fuzz-fleet-corpus.sh publish --engine afl \
+  --node optimized-20261205 --hub /mnt/f/iccdev-fuzz-fleet \
+  --input-dir "$work/pawgreport-cmin" pawgreport
+```
+
+Peers can stage only `--node optimized-20261205` and pass its target directory
+to `start.sh --input-dir`. Snapshots include queues/corpora only; crash, hang,
+timeout, and other finding directories are deliberately excluded. Assign the
+seven fuzzing VMs disjoint target sets with `./afl/run-all.sh continuous
+--shard I/7 ...` (`U2=1` through `U8=7`) instead of running the same full list
+on every VM.
+
 ## Campaign Recipes
 
 Use isolated output directories for each instrumentation strategy:

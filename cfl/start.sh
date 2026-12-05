@@ -41,6 +41,7 @@
 #                      print LibFuzzer final statistics (default: 1)
 #   --libfuzzer-arg ARG
 #                      append one advanced LibFuzzer argument; repeatable
+#   --shard I/N        run only stable shard I of N (1-based)
 #   --foreground       run a single fuzzer in the foreground
 #   -h, --help         show help
 
@@ -70,6 +71,8 @@ USE_COUNTERS=1
 USE_VALUE_PROFILE=1
 PRINT_FINAL_STATS=1
 LIBFUZZER_ARGS=()
+SHARD_INDEX=""
+SHARD_COUNT=""
 RUNS_DIR="$SCRIPT_DIR/runs"
 RUNS_DIR_EXPLICIT=0
 SANITIZER_MODE="${CFL_SANITIZER:-address}"
@@ -114,6 +117,16 @@ while [[ $# -gt 0 ]]; do
     --use-value-profile) require_value "$1" "${2:-}"; USE_VALUE_PROFILE="$2"; shift 2 ;;
     --print-final-stats) require_value "$1" "${2:-}"; PRINT_FINAL_STATS="$2"; shift 2 ;;
     --libfuzzer-arg) require_value "$1" "${2:-}"; LIBFUZZER_ARGS+=("$2"); shift 2 ;;
+    --shard)
+      require_value "$1" "${2:-}"
+      if [[ ! "$2" =~ ^([0-9]+)/([0-9]+)$ ]]; then
+        echo "ERROR: --shard requires I/N, for example 1/7" >&2
+        exit 2
+      fi
+      SHARD_INDEX="${BASH_REMATCH[1]}"
+      SHARD_COUNT="${BASH_REMATCH[2]}"
+      shift 2
+      ;;
     --foreground) FOREGROUND=1; shift ;;
     -h|--help) usage; exit 0 ;;
     --) shift; break ;;
@@ -183,6 +196,16 @@ else
   FUZZER_LIST="$(cfl_resolve_fuzzers "${TARGETS[@]}")" || exit 1
 fi
 mapfile -t FUZZERS <<< "$FUZZER_LIST"
+if [[ -n "$SHARD_INDEX" ]]; then
+  mapfile -t FUZZERS < <(cfl_shard_fuzzers "$SHARD_INDEX" "$SHARD_COUNT" "${FUZZERS[@]}")
+fi
+if [[ ${#FUZZERS[@]} -eq 0 ]]; then
+  echo "ERROR: shard $SHARD_INDEX/$SHARD_COUNT contains no selected fuzzers" >&2
+  exit 1
+fi
+if [[ -n "$SHARD_INDEX" ]]; then
+  echo "[*] Fleet shard: $SHARD_INDEX/$SHARD_COUNT (${#FUZZERS[@]} fuzzer(s))"
+fi
 if [[ "$FOREGROUND" -eq 1 && ${#FUZZERS[@]} -ne 1 ]]; then
   echo "ERROR: --foreground requires exactly one fuzzer" >&2
   exit 1

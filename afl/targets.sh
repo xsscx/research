@@ -252,6 +252,27 @@ afl_qa_target_names() {
     done
 }
 
+afl_shard_targets() {
+    local index="$1"
+    local count="$2"
+    shift 2
+    local ordinal=0
+    local target
+
+    if [[ ! "$index" =~ ^[0-9]+$ || ! "$count" =~ ^[0-9]+$ ||
+          "$index" -lt 1 || "$count" -lt 1 || "$index" -gt "$count" ]]; then
+        echo "ERROR: shard index must be between 1 and the shard count" >&2
+        return 1
+    fi
+
+    for target in "$@"; do
+        ordinal=$((ordinal + 1))
+        if [[ $(( (ordinal - 1) % count + 1 )) -eq "$index" ]]; then
+            printf '%s\n' "$target"
+        fi
+    done
+}
+
 afl_first_existing() {
     local candidate
     for candidate in "$@"; do

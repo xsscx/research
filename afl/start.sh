@@ -32,6 +32,7 @@ AFL_MUTATION_STRATEGY="${AFL_MUTATION_STRATEGY:-}"
 AFL_POWER_SCHEDULE="${AFL_POWER_SCHEDULE:-}"
 AFL_MOPT_ENABLE="${AFL_MOPT:-0}"
 AFL_MOPT_SECS_LEGACY="${AFL_MOPT_SECS:-}"
+AFL_VALUE_PROFILE_AFTER="${AFL_VALUE_PROFILE_AFTER:-}"
 AFL_CMPLOG_BINARY="${AFL_CMPLOG_BINARY:-}"
 AFL_CMPLOG_AUTO="${AFL_CMPLOG_AUTO:-0}"
 AFL_CMPLOG_BIN_DIR="${AFL_CMPLOG_BIN_DIR:-$REPO_ROOT/afl/bin-cmplog}"
@@ -97,11 +98,13 @@ usage() {
     echo "  --cmplog-auto         use matching afl/bin-cmplog binary when available"
     echo "  --cmplog-binary FILE  pass FILE to afl-fuzz -c"
     echo "  --cmplog-opts OPTS    pass OPTS to afl-fuzz -l"
-    echo "  --mode NAME           campaign preset: explore, exploit, rare, fast, cmplog, diverse, or mopt"
+    echo "  --mode NAME           campaign preset: explore, exploit, rare, fast, cmplog, diverse, mopt, or value-profile"
     echo "  --strategy NAME       mutation strategy for afl-fuzz -P: explore, exploit, or switch seconds"
     echo "  --power-schedule NAME pass NAME to afl-fuzz -p"
     echo "  --mopt                enable MOpt adaptive mutation with afl-fuzz -L"
     echo "  --mopt-secs SEC       deprecated alias for --mopt; SEC is ignored by AFL++ 5.x"
+    echo "  --value-profile-after N"
+    echo "                        pass -r N; 0=startup, -1=queue starvation"
     echo "  --exec-limit N        pass N to afl-fuzz -E"
     echo "  --input-format FMT    pass text or binary to afl-fuzz -a"
     echo "  --min-length N        pass N to afl-fuzz -g"
@@ -161,6 +164,7 @@ while [[ $# -gt 0 ]]; do
         --power-schedule) AFL_POWER_SCHEDULE="$(option_arg "$1" "${2:-}")"; shift 2 ;;
         --mopt) AFL_MOPT_ENABLE=1; shift ;;
         --mopt-secs) AFL_MOPT_SECS_LEGACY="$(option_arg "$1" "${2:-}")"; AFL_MOPT_ENABLE=1; shift 2 ;;
+        --value-profile-after) AFL_VALUE_PROFILE_AFTER="$(option_arg "$1" "${2:-}")"; shift 2 ;;
         --exec-limit) AFL_EXEC_LIMIT="$(option_arg "$1" "${2:-}")"; shift 2 ;;
         --input-format) AFL_INPUT_FORMAT="$(option_arg "$1" "${2:-}")"; shift 2 ;;
         --min-length) AFL_MIN_LENGTH="$(option_arg "$1" "${2:-}")"; shift 2 ;;
@@ -188,14 +192,22 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-BIN_DIR="$(afl_default_bin_dir "$REPO_ROOT/afl/bin")" || {
-    echo "ERROR: unsupported AFL sanitizer '${AFL_SANITIZER:-unknown}' (use address, memory, or thread)" >&2
-    exit 1
-}
+if [[ "$AFL_CAMPAIGN_MODE" == "value-profile" && -z "${AFL_BIN_DIR:-}" ]]; then
+    BIN_DIR="$REPO_ROOT/afl/bin-value-profile"
+else
+    BIN_DIR="$(afl_default_bin_dir "$REPO_ROOT/afl/bin")" || {
+        echo "ERROR: unsupported AFL sanitizer '${AFL_SANITIZER:-unknown}' (use address, memory, or thread)" >&2
+        exit 1
+    }
+fi
 AFL_SANITIZER="$(afl_detect_sanitizer_mode "$BIN_DIR")" || {
     echo "ERROR: unsupported AFL sanitizer for binary directory: $BIN_DIR" >&2
     exit 1
 }
+if [[ -n "$AFL_VALUE_PROFILE_AFTER" && "$AFL_SANITIZER" != "address" ]]; then
+    echo "ERROR: value-profile guidance currently requires the address build" >&2
+    exit 1
+fi
 
 case "$AFL_CAMPAIGN_MODE" in
     default)
@@ -236,6 +248,11 @@ case "$AFL_CAMPAIGN_MODE" in
         [[ -z "$AFL_MUTATION_STRATEGY" ]] && AFL_MUTATION_STRATEGY=explore
         [[ -z "$AFL_POWER_SCHEDULE" ]] && AFL_POWER_SCHEDULE=explore
         AFL_MOPT_ENABLE=1
+        ;;
+    value-profile)
+        [[ -z "$AFL_MUTATION_STRATEGY" ]] && AFL_MUTATION_STRATEGY=explore
+        [[ -z "$AFL_POWER_SCHEDULE" ]] && AFL_POWER_SCHEDULE=rare
+        [[ -z "$AFL_VALUE_PROFILE_AFTER" ]] && AFL_VALUE_PROFILE_AFTER=-1
         ;;
     *)
         echo "ERROR: unknown campaign mode: $AFL_CAMPAIGN_MODE" >&2
@@ -501,6 +518,9 @@ require_uint "AFL_MAP_SIZE" "$AFL_MAP_SIZE_VAL"
 if [[ -n "$AFL_RUN_TIME" ]]; then
     require_uint "AFL_RUN_TIME" "$AFL_RUN_TIME"
 fi
+if [[ -n "$AFL_VALUE_PROFILE_AFTER" && "$AFL_VALUE_PROFILE_AFTER" != "-1" ]]; then
+    require_uint "AFL_VALUE_PROFILE_AFTER" "$AFL_VALUE_PROFILE_AFTER"
+fi
 if [[ "$AFL_SEED_ORDER" != "random" && "$AFL_SEED_ORDER" != "sorted" ]]; then
     echo "ERROR: --seed-order must be random or sorted: $AFL_SEED_ORDER" >&2
     exit 1
@@ -569,6 +589,14 @@ fi
 AFL_FUZZ_BIN="$(realpath -e "$(command -v "$AFL_FUZZ_BIN")")"
 AFL_RUNTIME_VERSION="$("$AFL_FUZZ_BIN" --version)"
 echo "[*] Runtime:    $AFL_FUZZ_BIN ($AFL_RUNTIME_VERSION)"
+if [[ -n "$AFL_VALUE_PROFILE_AFTER" ]]; then
+    if [[ ! -f "$BIN_DIR/.value-profile-mode" ]] ||
+       ! grep -qx enabled "$BIN_DIR/.value-profile-mode"; then
+        echo "ERROR: value-profile guidance requires a --value-profile build in $BIN_DIR" >&2
+        echo "Build it with: ./afl/build.sh --value-profile --keep-iccdev" >&2
+        exit 1
+    fi
+fi
 if [[ -n "$AFL_MAX_LENGTH" ]]; then
     afl_compiled_max=$(
         { "$AFL_FUZZ_BIN" -hh 2>&1 || true; } |
@@ -979,6 +1007,9 @@ fi
 if [[ "$AFL_MOPT_ENABLE" != "0" ]]; then
     echo "[*] MOpt:       enabled"
 fi
+if [[ -n "$AFL_VALUE_PROFILE_AFTER" ]]; then
+    echo "[*] Value prof: activates with -r $AFL_VALUE_PROFILE_AFTER"
+fi
 if [[ -n "$AFL_CMPLOG_BINARY" ]]; then
     echo "[*] CMPLOG:     $AFL_CMPLOG_BINARY"
 fi
@@ -1042,6 +1073,9 @@ if [[ -n "$AFL_POWER_SCHEDULE" ]]; then
 fi
 if [[ "$AFL_MOPT_ENABLE" != "0" ]]; then
     AFL_COMMON_ARGS+=("-L")
+fi
+if [[ -n "$AFL_VALUE_PROFILE_AFTER" ]]; then
+    AFL_COMMON_ARGS+=("-r" "$AFL_VALUE_PROFILE_AFTER")
 fi
 if [[ -n "$AFL_CMPLOG_BINARY" ]]; then
     if [[ "$AFL_CMPLOG_BINARY" != "0" && "$AFL_CMPLOG_BINARY" != "-" && ! -x "$AFL_CMPLOG_BINARY" ]]; then
@@ -1231,6 +1265,7 @@ export -n AFL_AUTORESUME_VAL AFL_BASE AFL_BIN_DIR AFL_CMPLOG_AUTO AFL_CMPLOG_BIN
 export -n AFL_DICTIONARY AFL_EXEC_LIMIT AFL_EXTRA_ARGS AFL_EXTRA_DICTS AFL_EXTRA_SEED_DIRS AFL_INPUT_DIR 2>/dev/null || true
 export -n AFL_DICT_OVERRIDE AFL_FUZZ_BIN AFL_IMPORT_FIRST_VAL AFL_INPUT_FORMAT AFL_MAX_LENGTH AFL_MIN_LENGTH 2>/dev/null || true
 export -n AFL_CAMPAIGN_MODE AFL_MOPT AFL_MOPT_ENABLE AFL_MOPT_SECS AFL_MOPT_SECS_LEGACY AFL_MUTATION_STRATEGY 2>/dev/null || true
+export -n AFL_VALUE_PROFILE_AFTER 2>/dev/null || true
 export -n AFL_POWER_SCHEDULE AFL_RESEED AFL_RUN_TIME AFL_SEED_LIMIT AFL_SEED_MAX_BYTES AFL_SEED_ONLY AFL_SEED_ORDER 2>/dev/null || true
 export -n AFL_SEQUENTIAL_QUEUE AFL_SPLICE AFL_TESTCACHE_SIZE_VAL AFL_TIMEOUT 2>/dev/null || true
 export -n AFL_MUTATOR AFL_MUTATOR_ONLY AFL_MUTATOR_ONLY_VAL AFL_MUTATOR_SELECTION 2>/dev/null || true

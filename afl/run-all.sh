@@ -32,6 +32,8 @@ TARGET_SET="continuous"
 FILTER_NOT_STARTED=0
 LOW_COVERAGE=""
 DRY_RUN=0
+SHARD_INDEX=""
+SHARD_COUNT=""
 
 source "$REPO_ROOT/afl/targets.sh"
 
@@ -62,6 +64,7 @@ usage() {
     echo "  --seed-limit N    override per-directory seed sample size"
     echo "  --seed-max-bytes N  override target maximum seed size"
     echo "  --coverage-boost  plateau preset: --fresh --reseed --mode cmplog --mopt"
+    echo "  --shard I/N       run only stable shard I of N (1-based)"
     echo "  --not-started     run only targets without existing fuzzer_stats"
     echo "  --low-coverage N  run only targets with best bitmap coverage below N percent"
     echo "  --no-report       run fuzzers only"
@@ -213,6 +216,15 @@ while [[ $# -gt 0 ]]; do
             MOPT=1
             shift
             ;;
+        --shard)
+            if [[ $# -lt 2 || ! "$2" =~ ^([0-9]+)/([0-9]+)$ ]]; then
+                echo "ERROR: --shard requires I/N, for example 1/7" >&2
+                exit 1
+            fi
+            SHARD_INDEX="${BASH_REMATCH[1]}"
+            SHARD_COUNT="${BASH_REMATCH[2]}"
+            shift 2
+            ;;
         --not-started) FILTER_NOT_STARTED=1; shift ;;
         --low-coverage)
             if [[ $# -lt 2 || ! "$2" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
@@ -269,6 +281,11 @@ if [[ "$MUTATOR_ONLY" == "1" && -z "$MUTATOR" ]]; then
     echo "ERROR: --mutator-only requires --mutator" >&2
     exit 1
 fi
+if [[ -n "$SHARD_INDEX" &&
+      ( "$SHARD_INDEX" -lt 1 || "$SHARD_COUNT" -lt 1 || "$SHARD_INDEX" -gt "$SHARD_COUNT" ) ]]; then
+    echo "ERROR: --shard index must be between 1 and the shard count" >&2
+    exit 1
+fi
 
 if [[ -n "$TARGET_FILTER" ]] && ! target_known "$TARGET_FILTER"; then
     echo "ERROR: Unknown target '$TARGET_FILTER'" >&2
@@ -306,11 +323,20 @@ else
     done
 fi
 
+if [[ -n "$SHARD_INDEX" ]]; then
+    mapfile -t targets < <(afl_shard_targets "$SHARD_INDEX" "$SHARD_COUNT" "${targets[@]}")
+    if [[ ${#targets[@]} -eq 0 ]]; then
+        echo "ERROR: shard $SHARD_INDEX/$SHARD_COUNT contains no selected targets" >&2
+        exit 1
+    fi
+fi
+
 mkdir -p "$REPORT_ROOT/logs"
 
 echo "[*] AFL run-all"
 echo "    Target set: $TARGET_SET"
 echo "    Targets: ${#targets[@]}"
+[[ -n "$SHARD_INDEX" ]] && echo "    Shard: $SHARD_INDEX/$SHARD_COUNT"
 echo "    Seconds: $SECONDS_PER_TARGET per target"
 echo "    Parallel: $PARALLEL instance(s)"
 echo "    Campaign mode: $MODE"

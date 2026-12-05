@@ -1,7 +1,7 @@
 #!/bin/bash
 # afl/minimize.sh - Minimize an AFL++ corpus for an iccDEV target tool
 #
-# Usage: ./afl/minimize.sh <target> [--queue|--input|--crashes|--hangs] [--instance NAME] [--out DIR] [--tmin] [--tmin-limit N]
+# Usage: ./afl/minimize.sh <target> [--queue|--input|--crashes|--hangs|--source-dir DIR] [--instance NAME] [--out DIR] [--tmin] [--tmin-limit N]
 
 set -euo pipefail
 
@@ -10,6 +10,7 @@ AFL_BASE="${AFL_BASE:-$REPO_ROOT/afl}"
 BIN_DIR="${AFL_BIN_DIR:-$REPO_ROOT/afl/bin}"
 TARGET=""
 SOURCE="queue"
+SOURCE_DIR=""
 INSTANCE=""
 OUT_DIR=""
 RUN_TMIN=0
@@ -41,6 +42,7 @@ usage() {
     echo "  --crashes       minimize saved crashes"
     echo "  --hangs         minimize saved hangs"
     echo "                  if the live crashes/hangs dir is empty, timestamped archives are used"
+    echo "  --source-dir DIR minimize an explicit corpus, such as a staged fleet union"
     echo "  --instance NAME select output instance, for example default or main"
     echo "  --out DIR       write minimized corpus to DIR"
     echo "  --tmin          run afl-tmin over afl-cmin results"
@@ -56,6 +58,15 @@ while [[ $# -gt 0 ]]; do
         --input) SOURCE="input"; shift ;;
         --crashes) SOURCE="crashes"; shift ;;
         --hangs) SOURCE="hangs"; shift ;;
+        --source-dir)
+            if [[ $# -lt 2 || -z "$2" || "$2" == --* ]]; then
+                echo "ERROR: --source-dir requires a directory" >&2
+                exit 1
+            fi
+            SOURCE="external"
+            SOURCE_DIR="$2"
+            shift 2
+            ;;
         --instance) INSTANCE="${2:-}"; shift 2 ;;
         --out) OUT_DIR="${2:-}"; shift 2 ;;
         --tmin) RUN_TMIN=1; shift ;;
@@ -187,6 +198,7 @@ case "$SOURCE" in
     queue) INPUT_DIR="$AFL_DIR/output/$INSTANCE/queue" ;;
     crashes) INPUT_DIR="$AFL_DIR/output/$INSTANCE/crashes" ;;
     hangs) INPUT_DIR="$AFL_DIR/output/$INSTANCE/hangs" ;;
+    external) INPUT_DIR="$(realpath -m "$SOURCE_DIR")" ;;
     *) echo "ERROR: Unknown source: $SOURCE" >&2; exit 1 ;;
 esac
 
@@ -223,7 +235,11 @@ if [[ "$INPUT_COUNT" -eq 0 ]]; then
 fi
 
 if [[ -z "$OUT_DIR" ]]; then
-    OUT_DIR="$AFL_DIR/cmin-${SOURCE}-${INSTANCE}-$(date -u +%Y%m%dT%H%M%SZ)"
+    if [[ "$SOURCE" == external ]]; then
+        OUT_DIR="$AFL_DIR/cmin-fleet-$(date -u +%Y%m%dT%H%M%SZ)"
+    else
+        OUT_DIR="$AFL_DIR/cmin-${SOURCE}-${INSTANCE}-$(date -u +%Y%m%dT%H%M%SZ)"
+    fi
 fi
 if [[ -e "$OUT_DIR" ]]; then
     echo "ERROR: Output directory already exists: $OUT_DIR" >&2

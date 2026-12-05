@@ -4,6 +4,10 @@ This directory tracks durable summaries for AFL++ runs and post-run analysis.
 Generated runtime artifacts live under `afl/reports/generated/` by default and
 are ignored by git.
 
+Fleet reviews:
+
+- [2026-12-05 AFL/CFL VM fleet review](2026-12-05-afl-cfl-fleet-review.md)
+
 Use the checked-in workflow:
 
 ```bash

@@ -56,13 +56,18 @@ jobs:
       - name: Validate AFL shell scripts
         run: |
           set -euo pipefail
-          shellcheck afl/report.sh afl/run-all.sh afl/status.sh afl/targets.sh \
-            afl/build-afl-runtime.sh \
+          shellcheck afl/build.sh afl/minimize.sh afl/report.sh afl/run-all.sh \
+            afl/start.sh afl/status.sh afl/targets.sh afl/build-afl-runtime.sh \
+            .github/scripts/fuzz-fleet-corpus.sh \
+            .github/scripts/test-fuzz-fleet-corpus.sh \
             .github/scripts/validate-afl-applynamedcmm-targets.sh \
             .github/scripts/validate-afl-target-configs.sh \
             .github/scripts/validate-afl-jpeg-seeds.sh \
             .github/scripts/validate-afl-profileplot-targets.sh
           bash -n afl/*.sh
+
+      - name: Validate fuzz fleet corpus exchange
+        run: .github/scripts/test-fuzz-fleet-corpus.sh
 
       - name: Validate ApplyNamedCmm AFL target contracts
         run: |

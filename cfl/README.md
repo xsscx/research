@@ -392,6 +392,31 @@ and no `INITED` line, it did not fuzz yet. A large union corpus can therefore
 spend hours parsing inputs while reporting `new_units_added: 0`; merge it into
 the target-specific corpus before a long campaign.
 
+For the VM fleet, publish each stopped node into the same content-addressed hub
+and merge only one target at a time on the Ubuntu-26.04 coordinator:
+
+```bash
+cd ~/research
+./.github/scripts/fuzz-fleet-corpus.sh publish --engine cfl \
+  --node U2 --hub /mnt/f/iccdev-fuzz-fleet pawg
+
+work=$(mktemp -d)
+./.github/scripts/fuzz-fleet-corpus.sh stage --engine cfl \
+  --hub /mnt/f/iccdev-fuzz-fleet --out "$work/cfl" pawg
+./.github/scripts/corpus-merge.sh --scratch "$work/cfl" pawg
+./.github/scripts/fuzz-fleet-corpus.sh publish --engine cfl \
+  --node optimized-20261205 --hub /mnt/f/iccdev-fuzz-fleet \
+  --input-dir "$work/cfl/corpus-icc_pawgreport_fuzzer" pawg
+```
+
+Stage that optimized node on each worker and use its
+`corpus-icc_pawgreport_fuzzer` directory with `--corpus-dir`. Do not publish
+artifacts as seeds. Use `./cfl/start.sh continuous --shard I/7 ...` or the same
+option with `fuzz-local.sh` (`U2=1` through `U8=7`) to avoid duplicate target
+assignments. CFL already enables `-use_value_profile=1`; the higher-signal
+change is minimizing the startup corpus and redistributing unique coverage,
+not adding more mutation flags.
+
 The launchers expose the full campaign envelope, so an AddressSanitizer A/B
 run does not need a hand-maintained raw LibFuzzer command. These two examples
 match the PAWG and row settings used for long remote runs while retaining safe

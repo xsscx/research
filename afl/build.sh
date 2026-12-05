@@ -26,7 +26,7 @@ for arg in "$@"; do
         --cmplog-pair)
             PAIR_REQUESTED=1
             ;;
-        --cmplog|--build-dir|--bin-dir)
+        --cmplog|--value-profile|--build-dir|--bin-dir)
             PAIR_CONFLICT=1
             PAIR_ARGS+=("$arg")
             ;;
@@ -37,7 +37,7 @@ for arg in "$@"; do
 done
 if [[ "$PAIR_REQUESTED" == "1" ]]; then
     if [[ "$PAIR_CONFLICT" == "1" ]]; then
-        echo "ERROR: --cmplog-pair cannot be combined with --cmplog, --build-dir, or --bin-dir" >&2
+        echo "ERROR: --cmplog-pair cannot be combined with --cmplog, --value-profile, --build-dir, or --bin-dir" >&2
         exit 1
     fi
     echo "[*] Building the ordinary AFL target set"
@@ -63,6 +63,7 @@ ICCDEV_BRANCH="${AFL_ICCDEV_BRANCH:-}"
 AFL_CMPLOG_BUILD=0
 AFL_LAF_BUILD=0
 AFL_CTX_BUILD=0
+AFL_VALUE_PROFILE_BUILD=0
 AFL_NGRAM_SIZE_VAL="${AFL_NGRAM_SIZE:-}"
 AFL_LINK_MODE="${AFL_LINK_MODE:-static}"
 AFL_UBSAN_IGNORELIST="${AFL_UBSAN_IGNORELIST:-.github/ci/ubsan-ignorelist.txt}"
@@ -93,6 +94,7 @@ usage() {
     echo "  --laf             build with LAF compare splitting"
     echo "  --ctx             build with context-sensitive coverage"
     echo "  --ngram N         build with AFL_LLVM_NGRAM_SIZE=N"
+    echo "  --value-profile   build runtime value-profile hooks in isolated directories"
     echo "  --static          link iccDEV libraries statically (default)"
     echo "  --shared          link/deploy iccDEV shared libraries"
     echo ""
@@ -174,6 +176,10 @@ while [[ $# -gt 0 ]]; do
             AFL_CTX_BUILD=1
             shift
             ;;
+        --value-profile)
+            AFL_VALUE_PROFILE_BUILD=1
+            shift
+            ;;
         --ngram)
             if [[ $# -lt 2 || ! "$2" =~ ^[0-9]+$ ]]; then
                 echo "ERROR: --ngram requires a numeric size"
@@ -225,6 +231,18 @@ case "$SANITIZER_MODE" in
         THIRD_PARTY_SUFFIX="-tsan"
         ;;
 esac
+if [[ "$AFL_VALUE_PROFILE_BUILD" = "1" ]]; then
+    if [[ "$SANITIZER_MODE" != "address" ]]; then
+        echo "ERROR: --value-profile currently requires the address build" >&2
+        exit 1
+    fi
+    BUILD_SUFFIX="${BUILD_SUFFIX}-VALUEPROFILE"
+    BIN_SUFFIX="${BIN_SUFFIX}-value-profile"
+fi
+if [[ "$AFL_VALUE_PROFILE_BUILD" = "1" && "$AFL_CMPLOG_BUILD" = "1" ]]; then
+    echo "ERROR: --value-profile and --cmplog are alternative main-target instrumentation modes" >&2
+    exit 1
+fi
 if [[ "$AFL_CMPLOG_BUILD" = "1" ]]; then
     BUILD_SUFFIX="${BUILD_SUFFIX}-CMPLOG"
     BIN_SUFFIX="${BIN_SUFFIX}-cmplog"
@@ -233,6 +251,15 @@ if [[ "$AFL_CMPLOG_BUILD" = "1" ]]; then
     fi
     if [[ -z "$BIN_DIR_CLI" && -n "${AFL_BIN_DIR:-}" ]]; then
         echo "[WARN] Ignoring AFL_BIN_DIR for --cmplog; use --bin-dir to override"
+    fi
+    BUILD_DIR="${BUILD_DIR_CLI:-$ICCDEV_DIR/Build-AFL$BUILD_SUFFIX}"
+    BIN_DIR="${BIN_DIR_CLI:-$SCRIPT_DIR/bin$BIN_SUFFIX}"
+elif [[ "$AFL_VALUE_PROFILE_BUILD" = "1" ]]; then
+    if [[ -z "$BUILD_DIR_CLI" && -n "${AFL_BUILD_DIR:-}" ]]; then
+        echo "[WARN] Ignoring AFL_BUILD_DIR for --value-profile; use --build-dir to override"
+    fi
+    if [[ -z "$BIN_DIR_CLI" && -n "${AFL_BIN_DIR:-}" ]]; then
+        echo "[WARN] Ignoring AFL_BIN_DIR for --value-profile; use --bin-dir to override"
     fi
     BUILD_DIR="${BUILD_DIR_CLI:-$ICCDEV_DIR/Build-AFL$BUILD_SUFFIX}"
     BIN_DIR="${BIN_DIR_CLI:-$SCRIPT_DIR/bin$BIN_SUFFIX}"
@@ -548,8 +575,9 @@ echo "    Third-party prefix: $THIRD_PARTY_PREFIX"
 if [[ -n "$ICCDEV_BRANCH" ]]; then
     echo "    Branch: $ICCDEV_BRANCH"
 fi
-if [[ "$AFL_CMPLOG_BUILD" = "1" || "$AFL_LAF_BUILD" = "1" || "$AFL_CTX_BUILD" = "1" || -n "$AFL_NGRAM_SIZE_VAL" ]]; then
-    echo "    AFL modes: cmplog=$AFL_CMPLOG_BUILD laf=$AFL_LAF_BUILD ctx=$AFL_CTX_BUILD ngram=${AFL_NGRAM_SIZE_VAL:-off}"
+if [[ "$AFL_CMPLOG_BUILD" = "1" || "$AFL_LAF_BUILD" = "1" || "$AFL_CTX_BUILD" = "1" ||
+      "$AFL_VALUE_PROFILE_BUILD" = "1" || -n "$AFL_NGRAM_SIZE_VAL" ]]; then
+    echo "    AFL modes: cmplog=$AFL_CMPLOG_BUILD laf=$AFL_LAF_BUILD ctx=$AFL_CTX_BUILD ngram=${AFL_NGRAM_SIZE_VAL:-off} value-profile=$AFL_VALUE_PROFILE_BUILD"
 fi
 UBSAN_IGNORELIST_ARGS=()
 if [[ "$SANITIZER_MODE" == "address" && -n "$AFL_UBSAN_IGNORELIST" ]]; then
@@ -588,6 +616,9 @@ if [[ "$AFL_CTX_BUILD" = "1" ]]; then
 fi
 if [[ -n "$AFL_NGRAM_SIZE_VAL" ]]; then
     AFL_BUILD_ENV+=(AFL_LLVM_NGRAM_SIZE="$AFL_NGRAM_SIZE_VAL")
+fi
+if [[ "$AFL_VALUE_PROFILE_BUILD" = "1" ]]; then
+    AFL_BUILD_ENV+=(AFL_LLVM_VALUE_PROFILE=1)
 fi
 
 env -u AFL_BUILD_DIR -u AFL_BIN_DIR AFL_CC="$AFL_CC_BACKEND" AFL_CXX="$AFL_CXX_BACKEND" "${AFL_BUILD_ENV[@]}" \
@@ -690,6 +721,11 @@ for tool_dir in "$BUILD_DIR"/Tools/*/; do
 done
 echo "  $DEPLOYED tool binaries deployed"
 printf '%s\n' "$SANITIZER_MODE" > "$BIN_DIR/.sanitizer-mode"
+if [[ "$AFL_VALUE_PROFILE_BUILD" = "1" ]]; then
+    printf '%s\n' enabled > "$BIN_DIR/.value-profile-mode"
+else
+    printf '%s\n' disabled > "$BIN_DIR/.value-profile-mode"
+fi
 
 if [[ ! -x "$BIN_DIR/iccHeifDump" ]]; then
     echo "[FAIL] Registered target binary was not deployed: $BIN_DIR/iccHeifDump" >&2
