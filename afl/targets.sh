@@ -1389,7 +1389,8 @@ afl_configure_target() {
                     AFL_INSTRUMENTED_BINARY="$BIN_DIR/iccSpecSepToTiff"
                     # An existing campaign's bitmap must retain its map size
                     # when AFL_AUTORESUME loads the saved queue.
-                    if [[ "$AFL_MAP_SIZE_EXPLICIT" -eq 0 && "$AFL_FRESH" == 0 &&
+                    if [[ "${AFL_MAP_SIZE_EXPLICIT:-1}" -eq 0 &&
+                          "${AFL_FRESH:-0}" == 0 &&
                           -f "$AFL_DIR/output/default/fuzz_bitmap" ]]; then
                         AFL_MAP_SIZE_VAL="$(stat -c %s "$AFL_DIR/output/default/fuzz_bitmap")"
                         AFL_MAP_SIZE_EXPLICIT=1
