@@ -1381,15 +1381,27 @@ afl_configure_target() {
                     ;;
                 specseptotiff-split)
                     BINARY="$REPO_ROOT/afl/specsep-tiff-wrapper.sh"
-                    DICT="$REPO_ROOT/cfl/icc_tiffdump_fuzzer.dict"
-                    TARGET_NOTE="SpecSep split lane: @@ is passed directly to --split; each execution writes bands in its own temporary directory."
+                    DICT="$REPO_ROOT/cfl/icc_specsep_fuzzer.dict"
+                    TARGET_NOTE="SpecSep split lane: @@ is passed directly to --split; small valid layout seeds reach the output path."
                     AFL_NO_FORKSRV_TARGET=1
                     AFL_SKIP_BIN_CHECK_TARGET=1
+                    AFL_SKIP_DETERMINISTIC_TARGET=1
+                    AFL_INSTRUMENTED_BINARY="$BIN_DIR/iccSpecSepToTiff"
+                    # An existing campaign's bitmap must retain its map size
+                    # when AFL_AUTORESUME loads the saved queue.
+                    if [[ "$AFL_MAP_SIZE_EXPLICIT" -eq 0 && "$AFL_FRESH" == 0 &&
+                          -f "$AFL_DIR/output/default/fuzz_bitmap" ]]; then
+                        AFL_MAP_SIZE_VAL="$(stat -c %s "$AFL_DIR/output/default/fuzz_bitmap")"
+                        AFL_MAP_SIZE_EXPLICIT=1
+                    fi
                     SEED_FILE_TYPE_REGEX='^(TIFF image data|Big TIFF image data)'
                     SEED_DIRS=()
                     SEED_FILES=(
                         "$AFL_BASE/support/specseptotiff-split/seed-contig.tif"
                         "$AFL_BASE/support/specseptotiff-split/seed-planar.tif"
+                        "$AFL_BASE/support/specseptotiff-split/seed-lzw.tif"
+                        "$AFL_BASE/support/specseptotiff-split/seed-tiled.tif"
+                        "$AFL_BASE/support/specseptotiff-split/seed-bigtiff.tif"
                         "$REPO_ROOT/test-profiles/hbo-specsep-bps14-TiffImg_cpp-Line411.tif"
                     )
                     SEED_MAX_BYTES=262144
@@ -1432,7 +1444,7 @@ afl_configure_target() {
             AFL_EXPAND_HAVOC_TARGET=1
             AFL_SKIP_DETERMINISTIC_TARGET=1
             if [[ "$target" == "tiffdump-extract" ]]; then
-                TARGET_NOTE="TIFF ICC extraction lane: supplies argv[2] so embedded profiles are saved through SaveIccProfile; structured-image lanes skip low-yield trimming and deterministic stages."
+                TARGET_NOTE="TIFF ICC extraction lane: supplies argv[2] so embedded profiles are written through WriteEmbeddedIccProfile; structured-image lanes skip low-yield trimming and deterministic stages."
                 AFL_ARGS=("@@" "${tmp_prefix}.icc")
             elif [[ "$target" == "tiffdump-ifd" ]]; then
                 SEED_FILES=(
@@ -1850,9 +1862,14 @@ afl_prepare_target_support_files() {
                 fi
                 cp -- "$src" "${staged_prefix}${n}"
             done
-            rm -f -- "$support_dir/seed-contig.tif" "$support_dir/seed-planar.tif"
+            rm -f -- "$support_dir/seed-contig.tif" "$support_dir/seed-planar.tif" \
+                "$support_dir/seed-lzw.tif" "$support_dir/seed-tiled.tif" \
+                "$support_dir/seed-bigtiff.tif"
             "$BIN_DIR/iccSpecSepToTiff" "$support_dir/seed-contig.tif" 0 0 "$staged_prefix" 1 3 1 || return 1
             "$BIN_DIR/iccSpecSepToTiff" "$support_dir/seed-planar.tif" 0 1 "$staged_prefix" 1 3 1 || return 1
+            "$BIN_DIR/iccSpecSepToTiff" "$support_dir/seed-lzw.tif" 1 0 "$staged_prefix" 1 3 1 || return 1
+            "$BIN_DIR/iccSpecSepToTiff" --tiles 16 16 "$support_dir/seed-tiled.tif" 0 0 "$staged_prefix" 1 3 1 || return 1
+            "$BIN_DIR/iccSpecSepToTiff" --bigtiff "$support_dir/seed-bigtiff.tif" 0 0 "$staged_prefix" 1 3 1 || return 1
             if ! ICC_SPECSEP_BIN="$BIN_DIR/iccSpecSepToTiff" "$BINARY" --split "$support_dir/seed-contig.tif" >/dev/null; then
                 echo "ERROR: Generated multi-sample seed did not split successfully" >&2
                 return 1

@@ -58,7 +58,9 @@
  *     [count control][flags][equal TIFF chunks][optional ICC tail]
  *
  * SSP3 provides stable boundaries for multi-channel and profile-bearing
- * seeds. The legacy decoder remains for existing corpora and crash artifacts.
+ * seeds. Successful multi-channel assembly is also fed to native split, so
+ * output compression, planar layout, tiles, and BigTIFF reach that path.
+ * The legacy decoder remains for existing corpora and crash artifacts.
  */
 
 #include <stddef.h>
@@ -497,6 +499,18 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 
     if (!output.Close())
         return 0;
+
+#ifdef CFL_SPECSEP_HAVE_SPLIT
+    // Feed valid assembled layouts back through the native split engine.
+    // SSP3 seeds vary compression, planar layout, tiles, and BigTIFF.
+    if (count > 1) {
+        TmpDirectory directory;
+        if (directory.create(tmpdir)) {
+            const std::string bands = std::string(directory.path) + "/bands";
+            (void)splitTiffBands(out_path, bands.c_str(), 0, nullptr);
+        }
+    }
+#endif
 
     return 0;
 }

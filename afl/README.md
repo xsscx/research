@@ -217,9 +217,11 @@ stale files turning later testcases into early output-collision failures.
 `specseptotiff-split` exercises the inverse CLI: the wrapper passes each fuzzed
 TIFF directly to `iccSpecSepToTiff --split` and removes its private band output
 directory after the run. Corpus preparation uses the iccDEV assembly CLI and
-three tracked single-channel TIFFs to create small contiguous and planar
-three-band seeds. A tracked malformed TIFF is also seeded so graceful rejection
-remains in the corpus. No separate `fuzz/` checkout is required.
+three tracked single-channel TIFFs to create small contiguous, planar, LZW,
+tiled, and BigTIFF three-band seeds. A tracked malformed TIFF is also seeded so
+graceful rejection remains in the corpus. This slow filesystem-backed lane skips
+deterministic dictionary insertion; its focused dictionary remains available to
+havoc mutations. No separate `fuzz/` checkout is required.
 
 From `~/research/afl`, refresh the selected branch and build before starting
 the split lane:
@@ -229,6 +231,21 @@ the split lane:
 ./start.sh specseptotiff-split --seed-only
 ./start.sh specseptotiff-split --run-time 60
 ```
+
+For an existing campaign, prepare the new seeds and import them into AFL's
+saved queue before resuming. `--reseed` alone only updates `input/`, while a
+resumed AFL instance uses `-i-` and reads its saved queue.
+
+```bash
+./start.sh specseptotiff-split --seed-only
+afl-addseeds -o ./afl-specseptotiff-split/output ./support/specseptotiff-split/seed-lzw.tif ./support/specseptotiff-split/seed-tiled.tif ./support/specseptotiff-split/seed-bigtiff.tif
+./start.sh specseptotiff-split
+```
+
+An existing campaign keeps its saved AFL map size; a new campaign sizes the
+map from the instrumented child binary.
+Map density is occupied bitmap slots divided by map size, not source coverage.
+Compare edge counts, new finds, and valid layout reachability instead.
 
 The seed-only command generates `support/specseptotiff-split/seed-contig.tif`.
 For a direct CLI check, choose a new output directory:

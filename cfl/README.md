@@ -102,8 +102,11 @@ Current harness areas:
 native `splitTiffBands()` engine when its source is present, then retains
 the one-separation assembly path. Multi-channel assembly and profile-bearing
 inputs use the `SSP3` length-delimited bundle documented in the harness
-source. `fuzz-local.sh` installs deterministic raw-TIFF and `SSP3` seeds,
-including a 212-byte three-sample TIFF that reaches successful native split.
+source. Successful multichannel assembly is fed back to `splitTiffBands()`;
+the existing `SSP3` seeds therefore exercise split on LZW, separate-plane,
+tiled, and BigTIFF output. `fuzz-local.sh` installs deterministic raw-TIFF and
+`SSP3` seeds, including a 212-byte three-sample TIFF that reaches successful
+native split.
 The seeds cover one, three, and eight assembly channels; stripped and tiled
 input; 8-, 16-, and 32-bit integer and float samples; MinIsBlack and
 MinIsWhite; valid RGB profile embedding; compression; separate planes; tiled
