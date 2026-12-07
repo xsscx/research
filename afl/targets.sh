@@ -72,6 +72,7 @@ AFL_TARGETS=(
     specseptotiff-tiles
     specseptotiff-bigtiff
     specseptotiff-tiff
+    specseptotiff-split
     tiffdump
     tiffdump-extract
     tiffdump-ifd
@@ -146,6 +147,7 @@ afl_print_targets() {
     echo "  specseptotiff-tiles - iccSpecSepToTiff (tiled output lane)"
     echo "  specseptotiff-bigtiff - iccSpecSepToTiff (BigTIFF output lane)"
     echo "  specseptotiff-tiff - iccSpecSepToTiff (fuzz spectral TIFF input via wrapper)"
+    echo "  specseptotiff-split - iccSpecSepToTiff (--split multi-sample TIFF into bands)"
     echo "  tiffdump         - iccTiffDump (TIFF -> ICC extraction)"
     echo "  tiffdump-extract - iccTiffDump (TIFF -> saved embedded ICC extraction)"
     echo "  tiffdump-ifd     - iccTiffDump (explicit second-directory lane)"
@@ -1245,7 +1247,7 @@ afl_configure_target() {
                 AFL_ARGS=("@@")
             fi
             ;;
-        specseptotiff|spec|specseptotiff-compress|specseptotiff-desc|specseptotiff-harvest|specseptotiff-sep|specseptotiff-short|specseptotiff-tiles|specseptotiff-bigtiff|specseptotiff-tiff)
+        specseptotiff|spec|specseptotiff-compress|specseptotiff-desc|specseptotiff-harvest|specseptotiff-sep|specseptotiff-short|specseptotiff-tiles|specseptotiff-bigtiff|specseptotiff-tiff|specseptotiff-split)
             BINARY="$BIN_DIR/iccSpecSepToTiff"
             if [[ "$target" == "spec" ]]; then
                 AFL_DIR="$AFL_BASE/afl-spec"
@@ -1376,6 +1378,29 @@ afl_configure_target() {
                     REQUIRED_FILES=("$BINARY" "$BIN_DIR/iccSpecSepToTiff")
                     AFL_MAX_LENGTH=262144
                     AFL_ARGS=("@@")
+                    ;;
+                specseptotiff-split)
+                    BINARY="$REPO_ROOT/afl/specsep-tiff-wrapper.sh"
+                    DICT="$REPO_ROOT/cfl/icc_tiffdump_fuzzer.dict"
+                    TARGET_NOTE="SpecSep split lane: @@ is passed directly to --split; each execution writes bands in its own temporary directory."
+                    AFL_NO_FORKSRV_TARGET=1
+                    AFL_SKIP_BIN_CHECK_TARGET=1
+                    SEED_FILE_TYPE_REGEX='^(TIFF image data|Big TIFF image data)'
+                    SEED_DIRS=()
+                    SEED_FILES=(
+                        "$AFL_BASE/support/specseptotiff-split/seed-contig.tif"
+                        "$AFL_BASE/support/specseptotiff-split/seed-planar.tif"
+                        "$REPO_ROOT/test-profiles/hbo-specsep-bps14-TiffImg_cpp-Line411.tif"
+                    )
+                    SEED_MAX_BYTES=262144
+                    SEED_DRY_RUN_TARGET=1
+                    SEED_DRY_RUN_REQUIRE_ZERO_TARGET=0
+                    AFL_DISABLE_TRIM_TARGET=1
+                    REQUIRED_FILES=("$BINARY" "$BIN_DIR/iccSpecSepToTiff" "${SEED_FILES[@]}")
+                    if [[ "${AFL_MAX_LENGTH_EXPLICIT:-0}" -eq 0 ]]; then
+                        AFL_MAX_LENGTH=262144
+                    fi
+                    AFL_ARGS=("--split" "@@")
                     ;;
                 *)
                     SEED_FILES=("$REPO_ROOT/fuzz/graphics/icc/Turquoise-Magenta-Yellow-Violet-Green-Blue-Orange-BlueGreen-PinkViolet_output.icc")
@@ -1805,6 +1830,33 @@ afl_prepare_target_support_files() {
                 return 1
             fi
             "$generator" "$seed_dir"
+            ;;
+        specseptotiff-split)
+            local support_dir="$AFL_BASE/support/specseptotiff-split"
+            local source_prefix="$REPO_ROOT/test-profiles/spectral/spec_00"
+            local staged_prefix="$support_dir/spec_00"
+            local n src
+
+            if ! "$BIN_DIR/iccSpecSepToTiff" --split --help >/dev/null 2>&1; then
+                echo "ERROR: iccSpecSepToTiff does not support --split; rebuild the requested branch" >&2
+                return 1
+            fi
+            mkdir -p "$support_dir"
+            for n in 1 2 3; do
+                src="${source_prefix}${n}.tif"
+                if [[ ! -f "$src" ]]; then
+                    echo "ERROR: Required spectral TIFF not found: $src" >&2
+                    return 1
+                fi
+                cp -- "$src" "${staged_prefix}${n}"
+            done
+            rm -f -- "$support_dir/seed-contig.tif" "$support_dir/seed-planar.tif"
+            "$BIN_DIR/iccSpecSepToTiff" "$support_dir/seed-contig.tif" 0 0 "$staged_prefix" 1 3 1 || return 1
+            "$BIN_DIR/iccSpecSepToTiff" "$support_dir/seed-planar.tif" 0 1 "$staged_prefix" 1 3 1 || return 1
+            if ! ICC_SPECSEP_BIN="$BIN_DIR/iccSpecSepToTiff" "$BINARY" --split "$support_dir/seed-contig.tif" >/dev/null; then
+                echo "ERROR: Generated multi-sample seed did not split successfully" >&2
+                return 1
+            fi
             ;;
         specseptotiff|spec|specseptotiff-compress|specseptotiff-desc|specseptotiff-harvest|specseptotiff-sep|specseptotiff-short|specseptotiff-tiles|specseptotiff-bigtiff)
             local spectral_prefix="$SPECSEP_STAGED_PREFIX"

@@ -41,8 +41,9 @@
  * Input formats:
  *
  *   Raw TIFF:
- *     A classic TIFF or BigTIFF is used as one separation. This makes the
- *     repository's ordinary TIFF corpus directly useful.
+ *     A classic TIFF or BigTIFF exercises the native --split engine when
+ *     available, then the existing one-separation assembly path. This makes
+ *     the repository's ordinary TIFF corpus directly useful.
  *
  *   SSP3 bundle (little-endian lengths):
  *     "SSP3" flags count tile_w tile_h icc_len
@@ -66,6 +67,8 @@
 #include <unistd.h>
 
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -79,6 +82,9 @@
 #include "IccProfile.h"
 #include "IccUtil.h"
 #include "TiffImg.h"
+#ifdef CFL_SPECSEP_HAVE_SPLIT
+#include "IccSpecSepSplit.h"
+#endif
 #include "fuzz_utils.h"
 
 namespace {
@@ -222,6 +228,31 @@ static bool parse_input(const uint8_t *data, size_t size, ParsedInput &parsed)
     return parse_legacy(data, size, parsed);
 }
 
+#ifdef CFL_SPECSEP_HAVE_SPLIT
+struct TmpDirectory {
+    char path[512] = {};
+    bool created = false;
+
+    ~TmpDirectory()
+    {
+        if (created) {
+            std::error_code error;
+            std::filesystem::remove_all(path, error);
+        }
+    }
+
+    bool create(const char *dir)
+    {
+        if (!fuzz_build_path(path, sizeof(path), dir, "/fuzz_split_XXXXXX"))
+            return false;
+        if (!mkdtemp(path))
+            return false;
+        created = true;
+        return true;
+    }
+};
+#endif
+
 struct TmpFiles {
     char paths[kMaxSeparations + 2][512];
     size_t count = 0;
@@ -327,6 +358,16 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             !tmp.write_last(parsed.tiffs[i].data, parsed.tiffs[i].size))
             return 0;
     }
+
+#ifdef CFL_SPECSEP_HAVE_SPLIT
+    if (looks_like_tiff(data, size)) {
+        TmpDirectory directory;
+        if (directory.create(tmpdir)) {
+            const std::string output = std::string(directory.path) + "/bands";
+            (void)splitTiffBands(tmp.paths[0], output.c_str(), 0, nullptr);
+        }
+    }
+#endif
 
     if (!tmp.add(tmpdir, "/fuzz_out_XXXXXX"))
         return 0;

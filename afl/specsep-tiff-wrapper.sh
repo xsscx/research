@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # AFL wrapper for iccSpecSepToTiff TIFF-input fuzzing.
 #
-# iccSpecSepToTiff appends the channel number to argv[4], so AFL cannot pass @@
-# directly as the input TIFF. This wrapper stages @@ as spec_1 in a temporary
-# directory and runs a one-channel conversion without an optional profile. The
-# input's final byte selects output modes so one campaign covers every argv
-# shape without consuming five independent AFL workers.
+# Assembly appends the channel number to argv[4], so the existing TIFF-input
+# lane stages @@ as spec_1. The split lane passes @@ directly to --split and
+# uses a fresh output directory for each AFL execution.
 
 set -euo pipefail
 
-if [[ $# -ne 1 ]]; then
-    echo "Usage: $0 input.tif" >&2
+split=0
+if [[ $# -eq 2 && "$1" == "--split" ]]; then
+    split=1
+    shift
+elif [[ $# -ne 1 ]]; then
+    echo "Usage: $0 [--split] input.tif" >&2
     exit 2
 fi
 
@@ -28,6 +30,31 @@ cleanup() {
     rm -rf -- "$tmp_dir"
 }
 trap cleanup EXIT
+
+run_specsep() {
+    local status signal
+
+    if "$SPECSEP_BIN" "$@"; then
+        return 0
+    else
+        status=$?
+    fi
+
+    # Bash otherwise converts a child signal into a normal 128+N exit, hiding
+    # the crash from AFL. iccSpecSepToTiff uses 255 for ordinary CLI errors.
+    if ((status > 128 && status < 193)); then
+        signal=$((status - 128))
+        cleanup
+        trap - EXIT
+        kill -s "$signal" "$BASHPID"
+    fi
+    return "$status"
+}
+
+if [[ "$split" -eq 1 ]]; then
+    run_specsep --split "$1" "$tmp_dir/bands"
+    exit 0
+fi
 
 cp -- "$1" "$tmp_dir/spec_1"
 
@@ -54,7 +81,7 @@ options=()
 [[ "$tiles" == "1" ]] && options+=(--tiles 16 16)
 [[ "$bigtiff" == "1" ]] && options+=(--bigtiff)
 
-"$SPECSEP_BIN" "${options[@]}" \
+run_specsep "${options[@]}" \
     "$tmp_dir/out.tif" \
     "$compress" \
     "$separate" \

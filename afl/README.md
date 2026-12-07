@@ -214,6 +214,29 @@ temporary-directory wrapper because the tool exclusively creates filenames
 derived from fuzzed item/property identifiers; isolating each execution avoids
 stale files turning later testcases into early output-collision failures.
 
+`specseptotiff-split` exercises the inverse CLI: the wrapper passes each fuzzed
+TIFF directly to `iccSpecSepToTiff --split` and removes its private band output
+directory after the run. Corpus preparation uses the iccDEV assembly CLI and
+three tracked single-channel TIFFs to create small contiguous and planar
+three-band seeds. A tracked malformed TIFF is also seeded so graceful rejection
+remains in the corpus. No separate `fuzz/` checkout is required.
+
+From `~/research/afl`, refresh the selected branch and build before starting
+the split lane:
+
+```bash
+./build.sh --with-patches --branch ci-qa-pr-specsep-improvements --refresh-iccdev --clean --require-specsep-split
+./start.sh specseptotiff-split --seed-only
+./start.sh specseptotiff-split --run-time 60
+```
+
+The seed-only command generates `support/specseptotiff-split/seed-contig.tif`.
+For a direct CLI check, choose a new output directory:
+
+```bash
+./bin/iccSpecSepToTiff --split ./support/specseptotiff-split/seed-contig.tif ./support/specseptotiff-split/manual-bands
+```
+
 ## FromXml Include Lane
 
 `fromxml-includes` complements the standalone `fromxml` and `fromxml-noid`

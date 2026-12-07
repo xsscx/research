@@ -900,15 +900,23 @@ EOF
 }
 
 unbundle_specsep_raw() {
-  local prefix="$OUT_DIR/spec_"
+  local input="$OUT_DIR/input.tiff"
+  local bands="$OUT_DIR/bands" suffix=1
   local tool
 
-  cp -- "$CRASH_FILE" "${prefix}0"
-  echo "Format: one raw TIFF separation"
-  echo "CLI reproduction candidate:"
-  echo "  iccSpecSepToTiff $OUT_DIR/output.tiff 0 0 $prefix 0 0 1"
+  while [ -e "$bands" ]; do
+    bands="$OUT_DIR/bands-$suffix"
+    suffix=$((suffix + 1))
+  done
+  cp -- "$CRASH_FILE" "$input"
+  echo "Format: raw TIFF; native split plus one-separation assembly"
+  echo "CLI reproduction candidate for split:"
+  printf '  iccSpecSepToTiff --split %q %q\n' "$input" "$bands"
+  echo "CLI reproduction candidate for assembly:"
+  printf '  iccSpecSepToTiff %q 0 0 %q 0 0 1\n' "$OUT_DIR/output.tiff" "$OUT_DIR/spec_"
+  cp -- "$input" "$OUT_DIR/spec_0"
   tool="$(tool_bin IccSpecSepToTiff iccSpecSepToTiff)"
-  run_if_available "$tool" "$OUT_DIR/output.tiff" 0 0 "$prefix" 0 0 1
+  run_if_available "$tool" --split "$input" "$bands"
 }
 
 unbundle_specsep_ssp3() {

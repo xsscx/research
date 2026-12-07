@@ -97,6 +97,42 @@ def tiled_grayscale_tiff() -> bytes:
     )
 
 
+def multisample_tiff() -> bytes:
+    """Small valid MinIsBlack TIFF that reaches native --split success."""
+    width = height = 4
+    samples = 3
+    pixels = bytes(
+        (pixel * samples + sample) & 0xFF
+        for pixel in range(width * height)
+        for sample in range(samples)
+    )
+    entry_count = 12
+    ifd_offset = 8
+    bits_offset = ifd_offset + 2 + entry_count * 12 + 4
+    pixels_offset = bits_offset + 2 * samples
+    entries = [
+        tiff_entry(256, 4, 1, width),
+        tiff_entry(257, 4, 1, height),
+        tiff_entry(258, 3, samples, bits_offset),
+        tiff_entry(259, 3, 1, 1),
+        tiff_entry(262, 3, 1, 1),
+        tiff_entry(273, 4, 1, pixels_offset),
+        tiff_entry(274, 3, 1, 1),
+        tiff_entry(277, 3, 1, samples),
+        tiff_entry(278, 4, 1, height),
+        tiff_entry(279, 4, 1, len(pixels)),
+        tiff_entry(284, 3, 1, 1),
+        tiff_entry(338, 3, samples - 1, 0),
+    ]
+    return (
+        struct.pack("<2sHIH", b"II", 42, ifd_offset, entry_count)
+        + b"".join(entries)
+        + struct.pack("<I", 0)
+        + struct.pack("<3H", 8, 8, 8)
+        + pixels
+    )
+
+
 def bundle(flags: int, tiffs: list[bytes], profile: bytes = b"") -> bytes:
     if not 1 <= len(tiffs) <= MAX_SEPARATIONS:
         raise ValueError("SSP3 needs 1 to 16 TIFF inputs")
@@ -168,6 +204,7 @@ def main() -> int:
     seeds["raw-synthetic-float-white-reject.tif"] = float_white
     seeds["raw-synthetic-zero-resolution-centimeter.tif"] = zero_res_cm
     seeds["raw-gray8-tiled.tif"] = tiled_gray
+    seeds["raw-synthetic-multisample-u8.tif"] = multisample_tiff()
 
     for flags in range(16):
         seeds[f"ssp3-one-mode-{flags:02x}"] = bundle(flags, separations[:1])

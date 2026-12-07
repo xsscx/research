@@ -35,6 +35,7 @@ REFRESH_ICCDEV="${CFL_REFRESH_ICCDEV:-0}"
 KEEP_ICCDEV="${CFL_KEEP_ICCDEV:-0}"
 ICCDEV_REF="${CFL_ICCDEV_REF:-master}"
 SANITIZER_MODE="${CFL_SANITIZER:-address}"
+TARGET_FUZZER=""
 DEFAULT_ICCDEV_DIR="$SCRIPT_DIR/iccDEV"
 BUILD_AFTER_CLEAN=0
 PAWG_FUZZER_SMOOTHNESS_CORNERS=4194304
@@ -109,6 +110,7 @@ INCLUDE_FLAGS="-I$ICCDEV_DIR/IccProfLib -I$ICCDEV_DIR/IccXML/IccLibXML"
 INCLUDE_FLAGS="$INCLUDE_FLAGS -I$ICCDEV_DIR/Tools/CmdLine"
 INCLUDE_FLAGS="$INCLUDE_FLAGS -I$ICCDEV_DIR/Tools/CmdLine/IccCommon"
 INCLUDE_FLAGS="$INCLUDE_FLAGS -I$ICCDEV_DIR/Tools/CmdLine/IccApplyProfiles"
+INCLUDE_FLAGS="$INCLUDE_FLAGS -I$ICCDEV_DIR/Tools/CmdLine/IccSpecSepToTiff"
 INCLUDE_FLAGS="$INCLUDE_FLAGS -I$ICCDEV_DIR/Tools/CmdLine/IccHeifDump"
 INCLUDE_FLAGS="$INCLUDE_FLAGS -I$ICCDEV_DIR/Tools/CmdLine/IccPawgReport"
 INCLUDE_FLAGS="$INCLUDE_FLAGS -I$ICCDEV_DIR/Tools/CmdLine/IccProfilePlot"
@@ -188,6 +190,8 @@ PROFILE_VISUALIZE_FUZZERS=(
 
 TIFFIMG_SRC="$ICCDEV_DIR/Tools/CmdLine/IccApplyProfiles/TiffImg.cpp"
 TIFFIMG_OBJ="$SCRIPT_DIR/.build_tmp/TiffImg.o"
+SPECSEP_SPLIT_SRC="$ICCDEV_DIR/Tools/CmdLine/IccSpecSepToTiff/IccSpecSepSplit.cpp"
+SPECSEP_STAGING_SRC="$ICCDEV_DIR/Tools/CmdLine/IccSpecSepToTiff/IccSpecSepStaging.cpp"
 TIFF_CFLAGS=""
 TIFF_LIBS=""
 PNG_CFLAGS=""
@@ -213,6 +217,7 @@ usage() {
   echo "Options:"
   echo "  clean             remove build artifacts; continue when build options follow"
   echo "  --with-patches    apply local patches from cfl/patches"
+  echo "  --target NAME     build only one named fuzzer (for example, icc_specsep_fuzzer)"
   echo "  --branch REF      clone/fetch the named iccDEV branch or tag (default: master)"
   echo "  --ref REF         alias for --branch"
   echo "  --keep-iccdev     preserve current cfl/iccDEV source edits"
@@ -226,6 +231,18 @@ while [[ $# -gt 0 ]]; do
     clean)
       CLEAN=1
       shift
+      ;;
+    --target)
+      if [[ $# -lt 2 || "$2" == --* ]]; then
+        echo "[FAIL] ERROR: --target requires a fuzzer name" >&2
+        exit 1
+      fi
+      TARGET_FUZZER="$(cfl_normalize_fuzzer "$2")" || {
+        echo "[FAIL] ERROR: unknown fuzzer target: $2" >&2
+        exit 1
+      }
+      BUILD_AFTER_CLEAN=1
+      shift 2
       ;;
     --with-patches)
       WITH_PATCHES=1
@@ -271,6 +288,15 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+group_selected() {
+  [[ -z "$TARGET_FUZZER" ]] && return 0
+  local name
+  for name in "$@"; do
+    [[ "$name" == "$TARGET_FUZZER" ]] && return 0
+  done
+  return 1
+}
 
 case "$SANITIZER_MODE" in
   address|asan) SANITIZER_MODE=address ;;
@@ -394,7 +420,7 @@ if [[ "$SANITIZER_MODE" == "memory" ]]; then
       exit 1
     fi
   done
-else
+elif group_selected "${HEIF_FUZZERS[@]}"; then
   AFL_THIRD_PARTY_SOURCE_DIR="$HEIF_SOURCE_DIR" \
   AFL_THIRD_PARTY_BUILD_DIR="$HEIF_BUILD_DIR" \
   AFL_THIRD_PARTY_PREFIX="$HEIF_PREFIX" \
@@ -406,18 +432,22 @@ else
     "$SCRIPT_DIR/../afl/third_party/build.sh" --only-libheif
 fi
 
-if [[ ! -f "$HEIF_PREFIX/lib/libheif.a" ]] ||
-   ! grep -a -q "$HEIF_SANITIZER_SYMBOL" "$HEIF_PREFIX/lib/libheif.a"; then
+if group_selected "${HEIF_FUZZERS[@]}" &&
+   { [[ ! -f "$HEIF_PREFIX/lib/libheif.a" ]] ||
+     ! grep -a -q "$HEIF_SANITIZER_SYMBOL" "$HEIF_PREFIX/lib/libheif.a"; }; then
   echo "[FAIL] ERROR: missing instrumented static libheif: $HEIF_PREFIX/lib/libheif.a" >&2
   exit 1
 fi
-if [[ "$SANITIZER_MODE" == "address" ]] &&
+if group_selected "${HEIF_FUZZERS[@]}" &&
+   [[ "$SANITIZER_MODE" == "address" ]] &&
    ! grep -a -q '__sanitizer_cov_' "$HEIF_PREFIX/lib/libheif.a"; then
   echo "[FAIL] ERROR: static libheif lacks LibFuzzer coverage instrumentation" >&2
   exit 1
 fi
-HEIF_CFLAGS="-I$HEIF_PREFIX/include -DLIBHEIF_STATIC_BUILD"
-HEIF_LIBS="$HEIF_PREFIX/lib/libheif.a"
+if group_selected "${HEIF_FUZZERS[@]}"; then
+  HEIF_CFLAGS="-I$HEIF_PREFIX/include -DLIBHEIF_STATIC_BUILD"
+  HEIF_LIBS="$HEIF_PREFIX/lib/libheif.a"
+fi
 
 # Verify the selected sanitizer runtime is available.
 SANITIZER_TEST=$(mktemp /tmp/cfl_sanitizer_test.XXXXXX.cpp)
@@ -450,6 +480,7 @@ echo "Cores:     $NPROC"
 echo "Output:    $OUTPUT_DIR"
 echo "iccDEV ref: $ICCDEV_REF"
 echo "Sanitizer: $SANITIZER_MODE"
+echo "Target:    ${TARGET_FUZZER:-all}"
 echo ""
 echo "Flags:"
 echo "  Library:  $CFLAGS_LIB"
@@ -604,6 +635,9 @@ build_fuzzer() {
   local name="$1"
   shift
   local extra_libs=("$@")
+  if [[ -n "$TARGET_FUZZER" && "$TARGET_FUZZER" != "$name" ]]; then
+    return 0
+  fi
 
   if [ ! -f "$SCRIPT_DIR/${name}.cpp" ]; then
     echo "  SKIP $name (no source)"
@@ -615,8 +649,20 @@ build_fuzzer() {
   local extra_sources=()
   local target_defines=()
   case "$name" in
-    icc_applyprofiles_fuzzer|icc_applyprofiles_row_fuzzer|icc_specsep_fuzzer|icc_tiffdump_fuzzer)
+    icc_applyprofiles_fuzzer|icc_applyprofiles_row_fuzzer|icc_tiffdump_fuzzer)
       CXXFLAGS_THIS+=" $TIFF_CFLAGS"
+      ;;
+    icc_specsep_fuzzer)
+      CXXFLAGS_THIS+=" $TIFF_CFLAGS"
+      if [[ -f "$SPECSEP_SPLIT_SRC" && -f "$SPECSEP_STAGING_SRC" ]]; then
+        extra_sources+=("$SPECSEP_SPLIT_SRC" "$SPECSEP_STAGING_SRC")
+        target_defines+=("-DCFL_SPECSEP_HAVE_SPLIT=1")
+      elif [[ -n "$TARGET_FUZZER" ||
+              "$ICCDEV_REF" == "ci-qa-pr-specsep-improvements" ]]; then
+        echo "  [FAIL] $name requires IccSpecSepSplit.cpp and IccSpecSepStaging.cpp on $ICCDEV_REF" >&2
+        echo "FAIL" >> "$BUILD_RESULTS"
+        return 0
+      fi
       ;;
     icc_pngdump_fuzzer)
       CXXFLAGS_THIS+=" $PNG_CFLAGS"
@@ -691,7 +737,7 @@ wait
 
 echo ""
 echo "TIFF fuzzers:"
-if [ -f "$TIFFIMG_SRC" ]; then
+if group_selected "${TIFF_FUZZERS[@]}" && [ -f "$TIFFIMG_SRC" ]; then
   mkdir -p "$(dirname "$TIFFIMG_OBJ")"
   echo "  Compiling TiffImg.o..."
   # shellcheck disable=SC2086
@@ -711,9 +757,8 @@ if [ -f "$TIFFIMG_SRC" ]; then
   done
   wait
   rm -rf "$SCRIPT_DIR/.build_tmp"
-else
+elif group_selected "${TIFF_FUZZERS[@]}"; then
   echo "  SKIP (TiffImg.cpp not found)"
-  echo "SKIP" >> "$BUILD_RESULTS"
   echo "SKIP" >> "$BUILD_RESULTS"
 fi
 
@@ -725,12 +770,13 @@ for f in "${HEIF_FUZZERS[@]}"; do
 done
 wait
 
-if [[ -x "$OUTPUT_DIR/icc_heifdump_fuzzer" ]] &&
+if group_selected "${HEIF_FUZZERS[@]}" &&
+   [[ -x "$OUTPUT_DIR/icc_heifdump_fuzzer" ]] &&
    ldd "$OUTPUT_DIR/icc_heifdump_fuzzer" 2>/dev/null | grep -q 'libheif'; then
   echo "[FAIL] icc_heifdump_fuzzer dynamically loads an uninstrumented libheif" >&2
   ldd "$OUTPUT_DIR/icc_heifdump_fuzzer" >&2
   echo "FAIL" >> "$BUILD_RESULTS"
-else
+elif group_selected "${HEIF_FUZZERS[@]}"; then
   echo "  [OK] icc_heifdump_fuzzer embeds pinned instrumented libheif"
 fi
 
@@ -751,7 +797,7 @@ wait
 
 echo ""
 echo "PAWG report fuzzers:"
-if [ -f "$PAWG_SRC" ]; then
+if group_selected "${REPORT_FUZZERS[@]}" && [ -f "$PAWG_SRC" ]; then
   mkdir -p "$(dirname "$PAWG_OBJ")"
   echo "  Compiling PawgReport.o..."
   if [[ ${#PAWG_FUZZER_CXXFLAGS[@]} -gt 0 ]]; then
@@ -764,14 +810,14 @@ if [ -f "$PAWG_SRC" ]; then
     build_fuzzer "$f" "$PAWG_OBJ" &
   done
   wait
-else
+elif group_selected "${REPORT_FUZZERS[@]}"; then
   echo "  SKIP (PawgReport.cpp not found)"
   echo "SKIP" >> "$BUILD_RESULTS"
 fi
 
 echo ""
 echo "Profile visualization fuzzers:"
-if [ -f "$ICC_VIZ_MODEL_SRC" ]; then
+if group_selected "${PROFILE_VISUALIZE_FUZZERS[@]}" && [ -f "$ICC_VIZ_MODEL_SRC" ]; then
   mkdir -p "$(dirname "$ICC_VIZ_MODEL_OBJ")"
   echo "  Compiling IccVizModel.o..."
   # Compile the public model separately so the harness proves that the header
@@ -784,7 +830,7 @@ if [ -f "$ICC_VIZ_MODEL_SRC" ]; then
   done
   wait
   rm -rf "$SCRIPT_DIR/.build_viz_tmp"
-else
+elif group_selected "${PROFILE_VISUALIZE_FUZZERS[@]}"; then
   echo "  SKIP (IccVizModel.cpp not found)"
   echo "SKIP" >> "$BUILD_RESULTS"
 fi
@@ -793,8 +839,12 @@ echo ""
 echo "JSON config fuzzer:"
 CFGCOMMON_DIR="$ICCDEV_DIR/IccConnect/IccLibConnect"
 CFG_BUILD_TMP="$SCRIPT_DIR/.build_cfg_tmp"
-mkdir -p "$CFG_BUILD_TMP"
-if [ -f "$CFGCOMMON_DIR/IccCmmConfig.cpp" ] && [ -f "$CFGCOMMON_DIR/IccJsonUtil.cpp" ]; then
+if group_selected icc_cfg_fuzzer; then
+  mkdir -p "$CFG_BUILD_TMP"
+fi
+if group_selected icc_cfg_fuzzer &&
+   [ -f "$CFGCOMMON_DIR/IccCmmConfig.cpp" ] &&
+   [ -f "$CFGCOMMON_DIR/IccJsonUtil.cpp" ]; then
   echo "  Compiling IccCmmConfig.o + IccJsonUtil.o..."
   # shellcheck disable=SC2086
   $CXX $CXXFLAGS_FUZZER $INCLUDE_FLAGS \
@@ -804,7 +854,7 @@ if [ -f "$CFGCOMMON_DIR/IccCmmConfig.cpp" ] && [ -f "$CFGCOMMON_DIR/IccJsonUtil.
     -c "$CFGCOMMON_DIR/IccJsonUtil.cpp" -o "$CFG_BUILD_TMP/IccJsonUtil.o" 2>&1
   build_fuzzer "icc_cfg_fuzzer" "$CFG_BUILD_TMP/IccCmmConfig.o" "$CFG_BUILD_TMP/IccJsonUtil.o"
   rm -rf "$CFG_BUILD_TMP"
-else
+elif group_selected icc_cfg_fuzzer; then
   echo "  SKIP (IccCmmConfig.cpp not found)"
   echo "SKIP" >> "$BUILD_RESULTS"
 fi
@@ -825,10 +875,20 @@ echo ""
 
 if [ "$BUILT" -gt 0 ]; then
   echo "Binaries:"
-  ls -lh "$OUTPUT_DIR"/
+  if [[ -n "$TARGET_FUZZER" ]]; then
+    ls -lh "$OUTPUT_DIR/$TARGET_FUZZER"
+  else
+    ls -lh "$OUTPUT_DIR"/
+  fi
   echo ""
   echo "SHA256 fingerprints:"
-  sha256sum "$OUTPUT_DIR"/icc_* 2>/dev/null || shasum -a 256 "$OUTPUT_DIR"/icc_* 2>/dev/null
+  if [[ -n "$TARGET_FUZZER" ]]; then
+    sha256sum "$OUTPUT_DIR/$TARGET_FUZZER" 2>/dev/null ||
+      shasum -a 256 "$OUTPUT_DIR/$TARGET_FUZZER" 2>/dev/null
+  else
+    sha256sum "$OUTPUT_DIR"/icc_* 2>/dev/null ||
+      shasum -a 256 "$OUTPUT_DIR"/icc_* 2>/dev/null
+  fi
   echo ""
   if [[ "$SANITIZER_MODE" == "address" ]]; then
     echo "Profraw: set LLVM_PROFILE_FILE to control output, for example /mnt/fuzz-ssd/profraw/\${fuzzer}_%m_%p.profraw"
@@ -861,13 +921,15 @@ if [[ "$SANITIZER_MODE" != "thread" ]]; then
 fi
 
 if [[ "$SANITIZER_MODE" == "memory" ]]; then
-  MSAN_PROBE="$OUTPUT_DIR/icc_proflib_fuzzer"
+  MSAN_PROBE="$OUTPUT_DIR/${TARGET_FUZZER:-icc_proflib_fuzzer}"
   if ldd "$MSAN_PROBE" 2>/dev/null | grep -Eq 'libstdc\+\+|libc\+\+'; then
     echo "[FAIL] MemorySanitizer binary depends on an uninstrumented shared C++ standard library"
     exit 1
   fi
   echo "[OK] Instrumented static libc++"
-  "$SCRIPT_DIR/test-msan-dependencies.sh"
+  if [[ -z "$TARGET_FUZZER" ]]; then
+    "$SCRIPT_DIR/test-msan-dependencies.sh"
+  fi
 fi
 
 if [ "$SKIPPED" -gt 0 ]; then

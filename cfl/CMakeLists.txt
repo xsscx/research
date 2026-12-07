@@ -17,6 +17,7 @@ if(ENABLE_FUZZING AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     ${CMAKE_SOURCE_DIR}/../../IccXML/IccLibXML
     ${CMAKE_SOURCE_DIR}/../../Tools/CmdLine/IccCommon
     ${CMAKE_SOURCE_DIR}/../../Tools/CmdLine/IccApplyProfiles
+    ${CMAKE_SOURCE_DIR}/../../Tools/CmdLine/IccSpecSepToTiff
     ${CMAKE_SOURCE_DIR}/../../Tools/CmdLine/IccHeifDump
     ${CMAKE_SOURCE_DIR}/../../Tools/CmdLine/IccProfilePlot
     ${CMAKE_SOURCE_DIR}/../../IccConnect/IccLibConnect
@@ -209,7 +210,20 @@ if(ENABLE_FUZZING AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 
   # TIFF-based fuzzers (require TIFF)
   if(TIFF_FOUND)
-    add_executable(icc_specsep_fuzzer icc_specsep_fuzzer.cpp ${TIFF_FUZZER_COMMON})
+    set(SPECSEP_ENGINE_DIR ${CMAKE_SOURCE_DIR}/../../Tools/CmdLine/IccSpecSepToTiff)
+    set(SPECSEP_ENGINE_SOURCES)
+    if(EXISTS "${SPECSEP_ENGINE_DIR}/IccSpecSepSplit.cpp" AND
+       EXISTS "${SPECSEP_ENGINE_DIR}/IccSpecSepStaging.cpp")
+      list(APPEND SPECSEP_ENGINE_SOURCES
+        "${SPECSEP_ENGINE_DIR}/IccSpecSepSplit.cpp"
+        "${SPECSEP_ENGINE_DIR}/IccSpecSepStaging.cpp"
+      )
+    endif()
+    add_executable(icc_specsep_fuzzer icc_specsep_fuzzer.cpp
+      ${TIFF_FUZZER_COMMON} ${SPECSEP_ENGINE_SOURCES})
+    if(SPECSEP_ENGINE_SOURCES)
+      target_compile_definitions(icc_specsep_fuzzer PRIVATE CFL_SPECSEP_HAVE_SPLIT=1)
+    endif()
     target_compile_options(icc_specsep_fuzzer PRIVATE ${FUZZER_COMPILE_FLAGS})
     target_link_options(icc_specsep_fuzzer PRIVATE ${FUZZER_LINK_FLAGS})
     target_include_directories(icc_specsep_fuzzer PRIVATE ${FUZZER_INCLUDES} ${TIFF_INCLUDE_DIRS})

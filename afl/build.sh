@@ -60,6 +60,7 @@ WITH_PATCHES="${AFL_WITH_PATCHES:-0}"
 REFRESH_ICCDEV="${AFL_REFRESH_ICCDEV:-0}"
 KEEP_ICCDEV="${AFL_KEEP_ICCDEV:-0}"
 ICCDEV_BRANCH="${AFL_ICCDEV_BRANCH:-}"
+REQUIRE_SPECSEP_SPLIT=0
 AFL_CMPLOG_BUILD=0
 AFL_LAF_BUILD=0
 AFL_CTX_BUILD=0
@@ -88,6 +89,7 @@ usage() {
     echo "  --with-patches    apply local patches from afl/patches"
     echo "  --branch NAME     use iccDEV branch NAME; existing checkout stays local-only"
     echo "  --refresh-iccdev  fetch selected branch or origin/master and reset the nested checkout"
+    echo "  --require-specsep-split fail early if the selected iccDEV source lacks --split"
     echo "  --keep-iccdev     preserve current afl/iccDEV source edits"
     echo "  --cmplog          build CMPLOG tools in isolated directories by default"
     echo "  --cmplog-pair     build ordinary and CMPLOG tools for a fresh campaign"
@@ -158,6 +160,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --refresh-iccdev)
             REFRESH_ICCDEV=1
+            shift
+            ;;
+        --require-specsep-split)
+            REQUIRE_SPECSEP_SPLIT=1
             shift
             ;;
         --keep-iccdev)
@@ -498,6 +504,12 @@ require_iccdev_source_contract \
     "tiled iccSpecSepToTiff" \
     "$ICCDEV_DIR/Tools/CmdLine/IccSpecSepToTiff/iccSpecSepToTiff.cpp" \
     "--tiles"
+if [[ "$REQUIRE_SPECSEP_SPLIT" == "1" ]]; then
+    require_iccdev_source_contract \
+        "split iccSpecSepToTiff" \
+        "$ICCDEV_DIR/Tools/CmdLine/IccSpecSepToTiff/iccSpecSepToTiff.cpp" \
+        "--split"
+fi
 require_iccdev_source_contract \
     "multi-directory iccTiffDump" \
     "$ICCDEV_DIR/Tools/CmdLine/IccTiffDump/iccTiffDump.cpp" \

@@ -379,6 +379,7 @@ cfl_install_curated_seeds() {
 
   case "$fuzzer" in
     icc_specsep_fuzzer)
+      # Raw TIFF seeds reach native split; SSP3 bundles retain assembly coverage.
       python3 "$script_dir/../.github/scripts/generate-cfl-specsep-seeds.py" \
         "$corpus_dir"
       ;;
