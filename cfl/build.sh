@@ -368,6 +368,7 @@ fi
 
 if [[ "$WITH_PATCHES" = "1" ]]; then
   PAWG_FUZZER_CXXFLAGS+=(
+    "-O1"
     "-DICCDEV_PAWG_MAX_SMOOTHNESS_INTERPOLATION_CORNERS=${PAWG_FUZZER_SMOOTHNESS_CORNERS}u"
   )
 fi
@@ -520,6 +521,26 @@ else
   (cd "$ICCDEV_DIR" && git checkout -- . 2>/dev/null)
 fi
 
+patch_semantically_applied()
+{
+  case "$1" in
+    023-tiff-elastic-decode-buffer.patch)
+      grep -Fq \
+        'const unsigned int kDefaultTiffDecodeBufferBytes = std::numeric_limits<unsigned int>::max();' \
+        "$ICCDEV_DIR/Tools/CmdLine/IccApplyProfiles/TiffImg.cpp" &&
+      grep -Fq 'const uint64_t stripCount = TIFFNumberOfStrips(m_hTif);' \
+        "$ICCDEV_DIR/Tools/CmdLine/IccApplyProfiles/TiffImg.cpp" &&
+      grep -Fq 'offset > sourceSize || count > sourceSize - offset)' \
+        "$ICCDEV_DIR/Tools/CmdLine/IccApplyProfiles/TiffImg.cpp" &&
+      grep -Fq 'Zero imposes no policy cap beyond the 32-bit buffer interface. Set' \
+        "$ICCDEV_DIR/Tools/CmdLine/IccApplyProfiles/TiffImg.h"
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
 if [ "$WITH_PATCHES" = "1" ]; then
   shopt -s nullglob
   cfl_patches=("$PATCH_DIR"/*.patch)
@@ -544,6 +565,8 @@ if [ "$WITH_PATCHES" = "1" ]; then
       echo "[OK] Applied: $patch_name"
     elif git -C "$ICCDEV_DIR" apply --reverse --check "$patch_path" >/dev/null 2>&1; then
       echo "[OK] Already applied: $patch_name"
+    elif patch_semantically_applied "$patch_name"; then
+      echo "[OK] Already applied (semantic): $patch_name"
     else
       echo "[FAIL] Patch does not apply: $patch_name"
       git -C "$ICCDEV_DIR" apply --check "$patch_path" || true
@@ -801,6 +824,7 @@ if group_selected "${REPORT_FUZZERS[@]}" && [ -f "$PAWG_SRC" ]; then
   mkdir -p "$(dirname "$PAWG_OBJ")"
   echo "  Compiling PawgReport.o..."
   if [[ ${#PAWG_FUZZER_CXXFLAGS[@]} -gt 0 ]]; then
+    echo "  CFL PAWG object optimization: -O1"
     echo "  CFL smoothness corner budget: $PAWG_FUZZER_SMOOTHNESS_CORNERS"
   fi
   # shellcheck disable=SC2086

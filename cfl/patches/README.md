@@ -57,13 +57,17 @@ the isolated `cfl/iccDEV` checkout. The repository-tracked inventory is:
   smoothness work ceiling compile-time configurable. Patched CFL builds select
   a 4,194,304-corner ceiling, retaining 12-channel Q3 coverage while rejecting
   the 13-channel sanitizer-and-coverage slow-unit family before repeated CMM
-  evaluation. Standalone and AFL PAWG builds retain the upstream 8,388,608
-  default.
+  evaluation. The patched build also compiles only `PawgReport.cpp` at `-O1`
+  so its bounded byte scans and quality-sampling loops do not become `-O0`
+  slow units; sanitizer and coverage instrumentation remain enabled. Standalone,
+  unpatched CFL, and AFL PAWG builds retain their existing optimization and the
+  upstream 8,388,608-corner default.
 - `022-spectral-clut-empty-payload-bound.patch`: rejects a header-only
   serialized spectral CLUT before its zero-byte payload selects
-  `CIccCLUT::Init()`'s unbounded programmatic mode. This restores the residual
-  boundary from retired patch 016 that current upstream `master` does not yet
-  contain. The preserved comparison artifact is
+  `CIccCLUT::Init()`'s unbounded programmatic mode. The minimal hunk remains
+  compatible with branches that also reject a zero `dataSize` later in the
+  reader. This restores the residual boundary from retired patch 016 where it
+  is absent. The preserved comparison artifact is
   `toxml-oom-c847deaf1694f0038bde75b999380f8a7a76371d`.
 - `023-tiff-elastic-decode-buffer.patch`: removes the arbitrary 256 MiB default
   for strip and tile-band decode buffers, and rejects missing or out-of-file
@@ -74,6 +78,9 @@ the isolated `cfl/iccDEV` checkout. The repository-tracked inventory is:
 
 The build accepts a patch that is already present in the selected upstream
 branch and reports it as `Already applied`. Any other patch conflict is fatal.
+Patch 023 also has a narrow semantic compatibility check for branches that
+contain the same uncapped default and encoded-strip extent guard alongside
+newer depth-tile changes that prevent an exact reverse-apply check.
 Patches 003 and 010 are byte-identical to their `afl/patches/` counterparts and
 must remain synchronized for comparison cycles.
 Patch `001` is already present on current upstream `master`. It remains in the

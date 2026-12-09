@@ -1,20 +1,7 @@
 diff --git a/IccProfLib/IccMpeSpectral.cpp b/IccProfLib/IccMpeSpectral.cpp
-index ce5d774..d4ad8f5 100644
 --- a/IccProfLib/IccMpeSpectral.cpp
 +++ b/IccProfLib/IccMpeSpectral.cpp
-@@ -1011,19 +1011,22 @@ bool CIccMpeSpectralCLUT::Read(icUInt32Number size, CIccIO *pIO)
- bool CIccMpeSpectralCLUT::Read(icUInt32Number size, CIccIO *pIO)
- {
-   icTagTypeSignature sig;
- 
-   icUInt32Number headerSize = sizeof(icTagTypeSignature) + 
-     sizeof(icUInt32Number) + 
-     sizeof(icUInt32Number) + 
-     sizeof(icUInt16Number) + 
-     sizeof(icUInt16Number) + 
-     sizeof(icUInt16Number) +
-     sizeof(icUInt16Number) +
-     sizeof(icUInt16Number) +
+@@ -1023,5 +1023,8 @@ bool CIccMpeSpectralCLUT::Read(icUInt32Number size, CIccIO *pIO)
      sizeof(icUInt16Number) +
      16 * sizeof(icUInt8Number);
  
@@ -24,5 +11,3 @@ index ce5d774..d4ad8f5 100644
 +  // means that programmatic construction has no serialized-size bound.
 +  if (headerSize >= size)
      return false;
- 
-   if (!pIO) {
