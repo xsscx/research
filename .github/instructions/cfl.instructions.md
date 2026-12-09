@@ -100,8 +100,13 @@ cd cfl && ./build.sh --refresh-iccdev
   apply-profiles `TIFFClose()` false-positive controls.
 - Do not enable source-profile instrumentation or `LLVM_PROFILE_FILE` for MSan;
   use LibFuzzer's sanitizer-coverage counters for that lane.
-- Use `ASAN_OPTIONS=detect_leaks=0,halt_on_error=1,abort_on_error=1` for clear
-  sanitizer exits.
+- Address builds run with leak detection on by default in the launcher,
+  per-target options, and `cfl_asan_options`. For every `leak-*` artifact,
+  rebuild the target and replay it through
+  `.github/scripts/icc-hostile-input-runner.sh --detect-leaks 1`; diagnose,
+  analyze, report, fix, rebuild, and verify the leak. A leak-off clean run is
+  inconclusive. Use `--detect-leaks 0` only for an explicitly documented
+  throughput comparison, never for leak triage or fix verification.
 - `icc_applynamedcmm_fuzzer` consumes pure raw ICC files. Do not add a control
   prefix, suffix, or reserved-byte selector. Run
   `.github/scripts/validate-cfl-applynamedcmm.sh --replay` after building.
@@ -135,6 +140,12 @@ cd cfl && ./build.sh --refresh-iccdev
   `max_len = 0` tells the CFL runners to derive the limit from the largest
   actual corpus file; use RSS and timeout limits for resource control and
   include large real inputs when required.
+- SpecSep assembly has no fixed row or total-image byte ceiling. Keep its
+  checked row allocations and stream output using adaptive strips or tiles so
+  classic TIFF, BigTIFF, and ICC payloads are bounded by their formats rather
+  than a repository cap. The hostile runner follows the platform file-offset
+  limit by default; explicit `--max-input-bytes` and `--max-output-bytes`
+  values select a smaller containment boundary when needed.
 - Use `LLVM_PROFILE_FILE=/dev/null` when coverage files are not needed.
 - LibFuzzer multi-process mode requires both `-jobs=N` and `-workers=N`.
   `-workers=N` alone does not enable it. Prefer `start.sh` or `fuzz-local.sh`,

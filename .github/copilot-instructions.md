@@ -11,7 +11,7 @@ skill by name when a task matches, then follow `.github/skills/<name>/SKILL.md`.
 |-------|----------|
 | `cfl-config-fuzzing` | Review config-fuzzer plateaus, current `CIccCfg*` API coverage, JSON seeds/dictionaries, and library findings |
 | `corpus-management` | Manage fuzzing corpus lifecycle, SSD/scratch setup, merges, dedup, and artifact preservation |
-| `icc-crash-triage` | Triage ASAN/UBSAN fuzzer crashes, classify exit codes, attribute stack traces, and map CWE ownership |
+| `icc-crash-triage` | Triage ASAN/LSAN/UBSAN fuzzer crashes and leaks, classify exit codes, attribute stack traces, and map CWE ownership |
 | `icc-security-analysis` | Run full ICC/TIFF/PNG/JPEG security analysis with structural, registry, round-trip, and report steps |
 | `iccdev-pawg-mcp` | Validate current upstream PAWG reporting, MCP/REST capabilities, unified container, and maintainer QA tools |
 | `iccdev-linear-stack` | Rebase an iccDEV feature branch onto upstream master and stack commits without merge commits |
@@ -89,7 +89,7 @@ cd colorbleed_tools && make setup && make # unsafe tools (clang defaults to sani
 
 ```bash
 # Full suites
-ASAN_OPTIONS=detect_leaks=0 cfl/bin/icc_dump_fuzzer \
+ASAN_OPTIONS=detect_leaks=1:leak_check_at_exit=1 cfl/bin/icc_dump_fuzzer \
   -max_total_time=60 -timeout=30 -rss_limit_mb=4096 \
   cfl/corpus-icc_dump_fuzzer/                                   # CFL smoke (60s)
 ./fuzztest/test.sh --mode unit                                  # FuzzTest seed/property checks
@@ -286,7 +286,7 @@ Invoke with `@agent-name` or `--agent=agent-name` from the CLI:
 | Agent | Purpose | Model source |
 |-------|---------|--------------|
 | `@security-scan` | Full ICC profile security analysis | GitHub Copilot CLI selected/default model |
-| `@crash-triage` | ASAN/UBSAN crash finding triage | GitHub Copilot CLI selected/default model |
+| `@crash-triage` | ASAN/LSAN/UBSAN crash and leak finding triage | GitHub Copilot CLI selected/default model |
 | `@upstream-issue` | Draft iccDEV bug reports (gold format) | GitHub Copilot CLI selected/default model |
 | `@pr-readiness` | Read-only upstream PR authorization and readiness audit | GitHub Copilot CLI selected/default model |
 | `@iccdev-maintainer` | Current PAWG, MCP, REST, container, and maintainer QA validation | GitHub Copilot CLI selected/default model |

@@ -1,6 +1,6 @@
 # CFL Manual Fuzzer Command Runbook
 
-Last updated: 2026-11-06
+Last updated: 2026-12-08
 
 This runbook gives maintainers copy-paste one-liners for manually exercising
 each CFL LibFuzzer harness from the repository root. Use it after rebuilding
@@ -19,7 +19,8 @@ the current WSL-2 baseline.
 Run these once per shell before using the direct `bin/<fuzzer>` commands:
 
 ```bash
-export CFL_ASAN='detect_leaks=0,allocator_may_return_null=1,halt_on_error=1,abort_on_error=1'
+export CFL_ASAN='detect_leaks=1,leak_check_at_exit=1,allocator_may_return_null=1,halt_on_error=1,abort_on_error=1'
+export CFL_NO_LEAK_ASAN='detect_leaks=0,allocator_may_return_null=1,halt_on_error=1,abort_on_error=1'
 export CFL_LINK_ASAN="${CFL_ASAN},quarantine_size_mb=256"
 export CFL_ARTIFACTS="$PWD/cfl/runs/manual/artifacts/"
 export CFL_PROFRAW="$PWD/cfl/runs/manual/profraw"
@@ -56,6 +57,13 @@ the seed-corpus inventory up front.
 
 Replace `<artifact>` with a crash, leak, OOM, timeout, or slow-unit file from
 `cfl/runs/*/artifacts/` when running exploit-repro commands.
+
+For every `leak-*` artifact, rebuild the address target and use the hostile
+input runner with `--detect-leaks 1`; it also passes LibFuzzer
+`-detect_leaks=1`. Diagnose, analyze, report, fix, rebuild, and replay the same
+artifact plus a legitimate control. `CFL_NO_LEAK_ASAN` is only for a documented
+throughput comparison and is never valid leak-triage or fix-verification
+evidence.
 
 ### `icc_applynamedcmm_fuzzer`
 
@@ -255,6 +263,12 @@ iccRoundTrip <artifact> 1 0
 ```
 
 ### `icc_specsep_fuzzer`
+
+SpecSep streams checked rows and adaptive strips without a repository image
+size cap. Use `icc-hostile-input-runner.sh` for finding replay; its TIFF/ICC
+defaults follow the platform file-offset limit, while embedded ICC payloads
+remain 32-bit serialized values. Explicit `--max-input-bytes` and
+`--max-output-bytes` values can select a smaller replay boundary.
 
 ```bash
 cd cfl && ./fuzz-local.sh -t 30 -w 1 specsep

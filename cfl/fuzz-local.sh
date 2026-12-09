@@ -30,7 +30,7 @@
 #   --profile-file FILE      exact profile template; requires one fuzzer
 #   --tmp-dir DIR            exact FUZZ_TMPDIR; requires one fuzzer
 #   --sanitizer-options TEXT exact ASAN/MSAN/TSAN options
-#   --detect-leaks 0|1       LibFuzzer and ASan leak setting (default: 0)
+#   --detect-leaks 0|1       LibFuzzer and ASan leak setting (default: 1)
 #   --install-seeds 0|1      add curated seeds to the corpus (default: 1)
 #   --reload 0|1             reload corpus during fuzzing (default: 1)
 #   --use-counters 0|1       enable coverage counters (default: 1)
@@ -61,7 +61,7 @@ PROFRAW_DIR_OVERRIDE=""
 PROFILE_FILE_OVERRIDE=""
 TMP_DIR_OVERRIDE=""
 SANITIZER_OPTIONS_OVERRIDE=""
-DETECT_LEAKS=0
+DETECT_LEAKS=1
 INSTALL_SEEDS=1
 RELOAD=1
 USE_COUNTERS=1

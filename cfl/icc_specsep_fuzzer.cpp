@@ -416,16 +416,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     size_t input_size = 0;
     size_t output_width_size = 0;
     size_t output_size = 0;
-    size_t total_output_size = 0;
     if (!bytes_per_line || !bytes_per_sample ||
         !checked_mul_size(bytes_per_line, count, input_size) ||
         !checked_mul_size(first->GetWidth(), bytes_per_sample,
                           output_width_size) ||
-        !checked_mul_size(output_width_size, count, output_size) ||
-        !checked_mul_size(output_size, first->GetHeight(), total_output_size) ||
-        input_size > 2u * 1024u * 1024u ||
-        output_size > 2u * 1024u * 1024u ||
-        total_output_size > 128u * 1024u * 1024u)
+        !checked_mul_size(output_width_size, count, output_size))
         return 0;
 
     std::unique_ptr<icUInt8Number[]> input_buffer(

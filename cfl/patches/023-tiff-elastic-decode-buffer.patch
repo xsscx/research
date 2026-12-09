@@ -1,0 +1,78 @@
+diff --git a/Tools/CmdLine/IccApplyProfiles/TiffImg.cpp b/Tools/CmdLine/IccApplyProfiles/TiffImg.cpp
+index 05c8da2..f5c1a78 100644
+--- a/Tools/CmdLine/IccApplyProfiles/TiffImg.cpp
++++ b/Tools/CmdLine/IccApplyProfiles/TiffImg.cpp
+@@ -191,9 +191,8 @@ bool checkedUInt32Product(unsigned int a, unsigned int b, unsigned int &result)
+ 
+-const unsigned int kDefaultTiffDecodeBufferBytes = 256u * 1024u * 1024u;
++const unsigned int kDefaultTiffDecodeBufferBytes = std::numeric_limits<unsigned int>::max();
+ const char *const kTiffDecodeBufferEnv = "ICCDEV_TIFF_MAX_DECODE_MIB";
+ 
+-// Keep hostile-input behavior bounded by default without turning that default
+-// into a format restriction. A caller that has already made its own trust and
+-// memory decision can pass an exact byte limit. Command-line invocations do not
+-// pass a per-run API argument, so the environment provides the same opt-in.
++// A zero API argument means no policy cap beyond the 32-bit buffer interface.
++// Callers that need a smaller containment budget can pass an exact byte limit;
++// command-line invocations can select the same policy through the environment.
+ bool resolveDecodeBufferLimit(unsigned int requested, unsigned int &resolved)
+@@ -1173,9 +1172,37 @@ bool CTiffImg::Open(const char *szFname, bool bMetadataOnly, unsigned int nDirec
+ 
+-  // A hostile directory can declare one multi-gigabyte strip while carrying
+-  // only a few bytes of file data. libtiff reports that declared decoded size,
+-  // and malloc() may either trip a fuzzer RSS limit or succeed under overcommit
+-  // before ReadLine() attempts to materialize it. Apply the same configured
+-  // limit used for tile bands to strip-backed images before allocating. The
+-  // default is 256 MiB; trusted callers may explicitly raise it without making
+-  // the fuzzer and ordinary CLI paths unbounded.
++  // Reject missing or out-of-file encoded data before allocating the decoded
++  // strip buffer. A valid highly compressed strip may legitimately expand to
++  // several GiB, so decoded size is not a validity test; its encoded extent is.
++  TIFFSizeProc sizeProc = TIFFGetSizeProc(m_hTif);
++  const uint64_t sourceSize = sizeProc
++    ? static_cast<uint64_t>(sizeProc(TIFFClientdata(m_hTif))) : 0;
++  const uint64_t stripCount = TIFFNumberOfStrips(m_hTif);
++  const unsigned int planes = m_nStripSamples > 1 ? m_nStripSamples : 1;
++  if (!sourceSize || !stripCount) {
++    Close();
++    return false;
++  }
++  for (unsigned int plane = 0; plane < planes; plane++) {
++    const uint64_t strip = m_nStripSamples > 1
++      ? static_cast<uint64_t>(plane) * m_nStripsPerSample : 0;
++    if (strip >= stripCount || strip > std::numeric_limits<uint32_t>::max()) {
++      Close();
++      return false;
++    }
++    int offsetError = 0;
++    int countError = 0;
++    const uint64_t offset = TIFFGetStrileOffsetWithErr(
++      m_hTif, static_cast<uint32_t>(strip), &offsetError);
++    const uint64_t count = TIFFGetStrileByteCountWithErr(
++      m_hTif, static_cast<uint32_t>(strip), &countError);
++    if (offsetError || countError || !offset || !count ||
++        offset > sourceSize || count > sourceSize - offset) {
++      Close();
++      return false;
++    }
++  }
++
++  // Apply an explicit caller or environment containment budget when present.
++  // With the default UINT_MAX value this is only the existing buffer-interface
++  // representability check, not an arbitrary TIFF image-size policy.
+   if (!stripBufferSize || stripBufferSize > decodeBufferLimit) {
+diff --git a/Tools/CmdLine/IccApplyProfiles/TiffImg.h b/Tools/CmdLine/IccApplyProfiles/TiffImg.h
+index 0e4f5c2..3e1c48a 100644
+--- a/Tools/CmdLine/IccApplyProfiles/TiffImg.h
++++ b/Tools/CmdLine/IccApplyProfiles/TiffImg.h
+@@ -107,6 +107,6 @@ public:
+   // nMaxDecodeBufferBytes bounds one internal strip or tile-band allocation.
+-  // Zero selects the safe 256 MiB default, which can be raised for trusted large
+-  // images with ICCDEV_TIFF_MAX_DECODE_MIB. A nonzero API argument takes
+-  // precedence over the environment. Metadata-only opens allocate neither
+-  // buffer and are unaffected.
++  // Zero imposes no policy cap beyond the 32-bit buffer interface. Set
++  // ICCDEV_TIFF_MAX_DECODE_MIB or pass a nonzero API argument to impose a
++  // smaller containment budget. The API argument takes precedence over the
++  // environment. Metadata-only opens allocate neither buffer and are unaffected.
+   /** Open one zero-based main-chain IFD. nDirectory does not select SubIFDs.

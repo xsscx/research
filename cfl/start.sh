@@ -28,7 +28,7 @@
 #   --runs-dir DIR     run state directory (default: cfl/runs[-msan|-tsan])
 #   --sanitizer MODE   address (default), memory, or thread
 #                      thread replays the corpus and logs progress every 10s
-#   --detect-leaks 0|1 LibFuzzer and ASan leak setting (default: 0)
+#   --detect-leaks 0|1 LibFuzzer and ASan leak setting (default: 1)
 #   --sanitizer-options TEXT
 #                      exact ASAN/MSAN/TSAN options
 #   --install-seeds 0|1
@@ -64,7 +64,7 @@ PROFRAW_DIR_OVERRIDE=""
 PROFILE_FILE_OVERRIDE=""
 TMP_DIR_OVERRIDE=""
 SANITIZER_OPTIONS_OVERRIDE=""
-DETECT_LEAKS=0
+DETECT_LEAKS=1
 INSTALL_SEEDS=1
 RELOAD=1
 USE_COUNTERS=1

@@ -571,7 +571,7 @@ cfl_option_value() {
 
 cfl_asan_options() {
   local fuzzer="$1"
-  local detect_leaks="${2:-0}"
+  local detect_leaks="${2:-1}"
   local options="detect_leaks=$detect_leaks,allocator_may_return_null=1"
 
   if [[ "$fuzzer" == "icc_link_fuzzer" ]]; then
@@ -638,7 +638,7 @@ cfl_tool_command() {
       printf 'iccProfilePlot %s list\n' "$artifact"
       ;;
     icc_proflib_fuzzer)
-      printf 'ASAN_OPTIONS=detect_leaks=0,halt_on_error=1,abort_on_error=1 cfl/bin/icc_proflib_fuzzer -runs=1 %s\n' "$artifact"
+      printf '.github/scripts/icc-hostile-input-runner.sh --input %s --workdir "$PWD" --detect-leaks 1 -- cfl/bin/icc_proflib_fuzzer -runs=1 @INPUT0@\n' "$artifact"
       ;;
     icc_roundtrip_fuzzer)
       printf 'iccRoundTrip %s 1 0\n' "$artifact"

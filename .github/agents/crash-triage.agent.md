@@ -1,6 +1,6 @@
 ---
 description: >
-  Triage ASAN/UBSAN crash findings from fuzzer campaigns. Classifies by
+  Triage ASAN/LSAN/UBSAN crash and leak findings from fuzzer campaigns. Classifies by
   exit code, attributes by stack trace file path, maps CWE, and determines
   upstream vs research-wrapper ownership.
 tools:
@@ -51,20 +51,22 @@ Inside the mandatory boundary, run the crash file against the UNPATCHED
 upstream tool. The following is the child command, not a direct host command:
 
 ```bash
-ASAN_OPTIONS=halt_on_error=0,detect_leaks=0 \
+ASAN_OPTIONS=halt_on_error=0,detect_leaks=1,leak_check_at_exit=1 \
   timeout 30 iccDEV/Build/Tools/<ToolDir>/<tool> <crash-file>
 echo "EXIT: $?"
 ```
 
-- ColorBleed exit 86 or JSON `sandbox.sanitizerFinding=true`: sanitizer finding.
+- ColorBleed exit 86, JSON `sandbox.sanitizerFinding=true`, or
+  ASAN/LSAN/UBSAN stderr: sanitizer finding.
 - Exit 1-127 otherwise: Graceful or soft failure. NOT a crash. Stop here.
 - External `timeout` exit 124: harness timeout; report separately.
 - Exit 128+: Signal termination. Continue.
-- Exit 0 with ASAN/UBSAN stderr: Memory safety bug. Continue.
+- Exit 0 with ASAN/LSAN/UBSAN stderr: Memory-safety or leak finding. Continue.
 
 ### 2. Attribute by Stack Trace
 
-Read ASAN/UBSAN stack frames #2-#3. Classify by file path:
+Read ASAN/LSAN/UBSAN stack frames. For leaks, retain the allocation stack and
+the code path that lost ownership. Classify by file path:
 
 | Path contains | Owner |
 |---------------|-------|
@@ -84,6 +86,7 @@ Read ASAN/UBSAN stack frames #2-#3. Classify by file path:
 | division by zero | CWE-369 |
 | stack overflow (recursion) | CWE-674 |
 | uncontrolled allocation / OOM | CWE-789 / CWE-400 |
+| direct or indirect memory leak | CWE-401 |
 
 ### 4. Output Format
 
@@ -99,6 +102,9 @@ Read ASAN/UBSAN stack frames #2-#3. Classify by file path:
 ### ASAN Output (trimmed)
 <frames #0-#4 only, no shadow byte legend>
 
+### Leak Details
+<direct/indirect/reachable, bytes, objects, allocation and ownership paths>
+
 ### Recommended Action
 <fix/patch/report>
 ```
@@ -106,6 +112,14 @@ Read ASAN/UBSAN stack frames #2-#3. Classify by file path:
 ## Rules
 
 - NEVER classify by profile filename
+- ALWAYS rebuild address-sanitizer fuzzers and replay every `leak-*` artifact
+  with ASAN leak checking and LibFuzzer `-detect_leaks=1`. A leak-off replay is
+  inconclusive. Diagnose, analyze, report, fix, rebuild, and verify every leak;
+  do not suppress it or stop at classification.
+- For TIFF findings, do not add a fixed image, pixel, row, strip, tile, or file
+  cap. Fix checked arithmetic and stream the operation. Treat runner
+  `--max-input-bytes` and `--max-output-bytes` as adjustable containment, not
+  format-validity policy.
 - ALWAYS use unpatched `iccDEV/Build/Tools/` inside the mandatory containment
   boundary for reproduction
 - Trim ASAN: keep SCARINESS + frames #0-#4. Cut shadow byte legend.

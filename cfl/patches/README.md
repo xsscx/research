@@ -9,7 +9,9 @@ the isolated `cfl/iccDEV` checkout. The repository-tracked inventory is:
   in NamedCMM profile copies.
 - `002-embedded-subprofile-attach-leak.patch`: preserves caller ownership of
   parent IO on embedded-profile attach failures and releases wrappers when
-  nested header parsing fails.
+  nested header parsing fails. It fixes the 40-byte direct leak reproduced by
+  `plib-leak-a22fb4752aef0e04765c292fc31a7c6f8a2b6855` in
+  `CIccProfile::ConnectSubProfile()`.
 - `003-pawg-calculator-cost-estimate.patch`: adds a selector-width-aware,
   saturating iccMAX calculator cost estimate and uses it for PAWG S10.
 - `004-pawg-calculator-quality-budget.patch`: bounds PAWG Q1 Cartesian grids
@@ -30,12 +32,6 @@ the isolated `cfl/iccDEV` checkout. The repository-tracked inventory is:
   The temporary 100,000,000-unit ceiling rejects serialized vector widths that
   made the 17-point sanitizer grid take tens of seconds while retaining the
   checked calculator-profile controls. It is not final upstream policy.
-- `011-binary-element-allocation-bounds.patch`: rejects curve-set child ranges
-  outside their enclosing binary element and refuses a header-only CLUT before
-  zero payload bytes can select the unbounded programmatic-allocation path.
-- `012-profile-tag-io-extent-bounds.patch`: validates deferred raw-tag extents
-  against the attached profile before `GetTagIO()` allocates or seeks, while
-  retaining valid raw-tag access for API consumers.
 - `013-profilevisualize-descriptor-render.patch`: adds descriptor-based graph
   and raster render overloads so callers that already enumerated a profile do
   not repeat descriptor discovery and CLUT probes for every output; existing
@@ -43,19 +39,11 @@ the isolated `cfl/iccDEV` checkout. The repository-tracked inventory is:
 - `015-prmg-fuzzer-granularity.patch`: preserves the production PRMG 101-point
   grid while exposing a source-compatible bounded-grid overload so patched CFL
   can cover the same paths without a million samples per valid input.
-- `016-serialized-clut-allocation-bounds.patch`: keeps serialized spectral,
-  float32 MPE, Lut8, and Lut16 CLUT allocations within their encoded payloads,
-  prevents zero remaining bytes from selecting `CIccCLUT::Init()`'s unbounded
-  programmatic mode, and enforces the payload bound for one-dimensional CLUTs.
 - `017-composite-tag-directory-bounds.patch`: rejects nonempty tag-array and
   tag-struct children that overlap their enclosing serialized directory before
   nested parsing can multiply validation, description, or serialization work.
   It also aligns the tag-array reader's fixed-header size with the 16 bytes
   emitted by the writer.
-- `018-pcc-illuminant-fallback-initialization.patch`: initializes normalized
-  and luminance illuminant outputs from the profile header when a malformed
-  spectral viewing condition has no readable illuminant, preventing callers
-  from consuming uninitialized connection-condition values.
 - `019-tag-clut-empty-payload-bound.patch`: rejects a header-only serialized
   tag CLUT before its zero-byte payload selects the unbounded programmatic
   allocation mode. This is the PAWG OOM path preserved as
@@ -71,11 +59,23 @@ the isolated `cfl/iccDEV` checkout. The repository-tracked inventory is:
   the 13-channel sanitizer-and-coverage slow-unit family before repeated CMM
   evaluation. Standalone and AFL PAWG builds retain the upstream 8,388,608
   default.
+- `022-spectral-clut-empty-payload-bound.patch`: rejects a header-only
+  serialized spectral CLUT before its zero-byte payload selects
+  `CIccCLUT::Init()`'s unbounded programmatic mode. This restores the residual
+  boundary from retired patch 016 that current upstream `master` does not yet
+  contain. The preserved comparison artifact is
+  `toxml-oom-c847deaf1694f0038bde75b999380f8a7a76371d`.
+- `023-tiff-elastic-decode-buffer.patch`: removes the arbitrary 256 MiB default
+  for strip and tile-band decode buffers, and rejects missing or out-of-file
+  encoded strip extents before decoded allocation. The existing checked 32-bit
+  buffer interface remains the per-allocation representability boundary, while
+  an API argument or `ICCDEV_TIFF_MAX_DECODE_MIB` can still select a smaller
+  replay or deployment budget.
 
 The build accepts a patch that is already present in the selected upstream
 branch and reports it as `Already applied`. Any other patch conflict is fatal.
-Patches 003, 010, and 018 are byte-identical to their `afl/patches/`
-counterparts and must remain synchronized for comparison cycles.
+Patches 003 and 010 are byte-identical to their `afl/patches/` counterparts and
+must remain synchronized for comparison cycles.
 Patch `001` is already present on current upstream `master`. It remains in the
 stack so older comparison refs receive the same fix and current refs exercise
 the `Already applied` compatibility path. Patches `006` and `007` were removed
@@ -99,7 +99,7 @@ upstream maintainers:
   that the specification can encode. Audit real corpus tag counts and document
   compatibility before proposing that limit upstream.
 - Memory-ownership, initialization, bounds-safety, or overflow fixes such as
-  `001`, `002`, `009`, `011`, `012`, `016`, `017`, and `018` are
+  `001`, `002`, `009`, `017`, `019`, `022`, and `023` are
   product correctness or security candidates when independently reproduced
   outside the fuzzer or through the affected public API. Treat their upstream
   status separately from campaign throughput.

@@ -111,6 +111,14 @@ The seeds cover one, three, and eight assembly channels; stripped and tiled
 input; 8-, 16-, and 32-bit integer and float samples; MinIsBlack and
 MinIsWhite; valid RGB profile embedding; compression; separate planes; tiled
 output; and BigTIFF output. Legacy V2 equal-chunk artifacts remain replayable.
+Assembly uses checked per-row buffers and streamed output; it has no fixed
+row-size or total-image byte ceiling. Stripped output uses libtiff's adaptive
+multi-row strip size so a narrow, tall image does not allocate one strip-table
+entry per row. Classic TIFF and embedded ICC data remain available through
+their 32-bit serialized limit, while BigTIFF is limited by the platform file
+offset. The hostile-input runner uses that platform limit for TIFF input and
+output; its memory and time containment remain independent of file-format
+validity.
 Use `.github/scripts/unbundle-fuzzer-input.sh specsep ARTIFACT` to extract
 split and assembly CLI candidates. Build just this target against the branch
 and run a short local fuzz session:
@@ -278,7 +286,7 @@ function. Use the issue #1975 compatibility baseline locally with:
 ```bash
 cd cfl
 ./build.sh --branch ci-qa-issue-1975 --refresh-iccdev
-ASAN_OPTIONS=detect_leaks=0,halt_on_error=1,abort_on_error=1 \
+ASAN_OPTIONS=detect_leaks=1,leak_check_at_exit=1,halt_on_error=1,abort_on_error=1 \
   ./bin/icc_profilevisualize_fuzzer -runs=1 corpus/
 ```
 
@@ -301,10 +309,12 @@ This is a campaign-throughput setting: `iccRoundTrip` and existing library
 callers retain the historical 101-point PRMG grid.
 
 `icc_tiffdump_fuzzer` also exercises pixel-backed `CTiffImg::Open()`, unlike the
-metadata-only `iccTiffDump` CLI. Optional patch `014` applies the existing
-256 MiB/caller decode-buffer limit to strip-backed input before allocation.
-Use `iccApplyProfiles` for a product-tool replay of a strip-allocation finding;
-`iccTiffDump` alone cannot reach that allocation.
+metadata-only `iccTiffDump` CLI. Optional patch `023` removes the arbitrary
+256 MiB decode-buffer default, validates encoded strip extents before decoded
+allocation, and retains checked representability plus an explicit API or
+environment containment budget. Use `iccApplyProfiles` for a product-tool
+replay of a strip-allocation finding; `iccTiffDump` alone cannot reach that
+allocation.
 
 `icc_proflib_fuzzer` is the direct library lane. It passes the complete input
 buffer to IccProfLib without a minimum profile size or command-line semantic
@@ -447,7 +457,7 @@ cd cfl
 
 ./start.sh applyprofiles-row --time 30000 --timeout 300 --rss 4096 \
   --max-len 1048576 --jobs 16 --workers 16 \
-  --detect-leaks 0 --install-seeds 0 --reload 1 \
+  --detect-leaks 1 --install-seeds 0 --reload 1 \
   --use-counters 1 --use-value-profile 1 \
   --dictionary icc_dump_fuzzer.dict --corpus-dir "$PWD/uniq" \
   --artifact-prefix /mnt/f/artifacts/row- \
@@ -458,7 +468,10 @@ Use the same options with `fuzz-local.sh` for a sequential foreground test.
 The default dictionary for every structured profile target is
 `icc_profile_binary.dict`; the explicit dictionary options above exist for an
 exact historical A/B arm. `--detect-leaks` sets both LibFuzzer and the default
-ASan environment consistently. Use `--sanitizer-options` only when reproducing
+ASan environment consistently and defaults to `1`. Use `--detect-leaks 0` only
+for a documented throughput comparison, never for a `leak-*` replay. Every
+leak finding must be diagnosed, analyzed, reported, fixed, rebuilt, and
+verified with leak detection still enabled. Use `--sanitizer-options` only when reproducing
 an intentionally different historical environment. `--install-seeds 0` keeps
 an existing comparison corpus exact; the default `1` installs the repository's
 curated target seeds before launch. A template such as
@@ -544,8 +557,10 @@ needed.
   often contain a prefix-valid ICC blob plus control bytes or another payload.
 - Do not create an upstream/bisect report unless iccDEV command-line tooling has
   a one-line reproducer for a maintainer-actionable crash or finding.
-- Use `ASAN_OPTIONS=detect_leaks=0,halt_on_error=1,abort_on_error=1` for clear
-  sanitizer exits.
+- Rebuild address-sanitizer targets and replay every `leak-*` artifact through
+  `.github/scripts/icc-hostile-input-runner.sh --detect-leaks 1`. A clean run
+  with leak detection disabled is inconclusive; fix and verify the ownership
+  defect rather than suppressing it.
 - Record the exact build mode, patch set, input path, command line, and
   sanitizer summary before promoting a fixture.
 - Keep one-off counts and dated outcomes in reports, not in this README.

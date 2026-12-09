@@ -15,6 +15,9 @@ max_total_time=7200
 # Use value profile for better coverage guidance
 use_value_profile=1
 
+# Run LibFuzzer's leak pass as well as LeakSanitizer at process exit
+detect_leaks=1
+
 # Enable fork mode for parallel fuzzing
 fork=4
 

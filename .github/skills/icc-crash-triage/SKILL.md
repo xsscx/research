@@ -1,7 +1,7 @@
 ---
 name: icc-crash-triage
 description: >
-  Triage ASAN/UBSAN fuzzer crash findings against ICC profile tools.
+  Triage ASAN/LSAN/UBSAN fuzzer crash and leak findings against ICC profile tools.
   Classifies by exit code, attributes by stack trace file path, maps CWE,
   and determines upstream vs research-wrapper ownership.
 allowed-tools:
@@ -16,8 +16,9 @@ allowed-tools:
 ## Overview
 
 Systematic workflow for analyzing ASAN (heap-buffer-overflow, heap-use-after-free,
-stack-buffer-overflow, SEGV) and UBSAN (runtime error) findings from CFL LibFuzzer
-or AFL++ campaigns against iccDEV ICC profile tools.
+stack-buffer-overflow, SEGV), LSAN (direct and indirect leaks), and UBSAN
+(runtime error) findings from CFL LibFuzzer or AFL++ campaigns against iccDEV
+ICC profile tools.
 
 Keep remediation code-first. Do not add regression C/C++ sources, CTest
 targets, synthetic fixtures, test-only harnesses, or new validation scripts to
@@ -50,14 +51,15 @@ disclose truncation.
 Before classifying ANY finding, determine the exit code inside the mandatory
 containment boundary:
 
-- ColorBleed exit 86, JSON `sandbox.sanitizerFinding=true`, or ASAN/UBSAN
+- ColorBleed exit 86, JSON `sandbox.sanitizerFinding=true`, or ASAN/LSAN/UBSAN
   stderr: memory-safety finding. Proceed to step 2 even though the status may be
   below 128.
 - External `timeout` exit 124: harness timeout. Report separately.
 - Exit 1-127 otherwise: Tool rejected input gracefully or returned a forensic
   soft failure. NOT a crash. STOP.
 - Exit 128+: Signal termination. Proceed to step 2.
-- Exit 0 with ASAN/UBSAN stderr: Memory safety bug. Proceed to step 2.
+- Exit 0 with ASAN/LSAN/UBSAN stderr: Memory-safety or leak finding. Proceed to
+  step 2.
 
 The tool exit code is authoritative. The fuzzer DEADLYSIGNAL is a test artifact.
 
@@ -74,13 +76,15 @@ The following snippet is a child command inside the mandatory containment
 boundary. It is never a direct host command.
 
 ```bash
-ASAN_OPTIONS=halt_on_error=0,detect_leaks=0 \
+ASAN_OPTIONS=halt_on_error=0,detect_leaks=1,leak_check_at_exit=1 \
   timeout 30 iccDEV/Build/Tools/<ToolDir>/<tool> <crash-file>; echo "EXIT: $?"
 ```
 
 ### 2. Attribute by Stack Trace File Path
 
-Read ASAN/UBSAN stack frame #2-#3 and classify by source file path:
+Read ASAN/LSAN/UBSAN stack frames and classify by source file path. For a leak,
+record both the allocation stack and the owning code path that failed to
+release it:
 
 | Path contains | Owner | Action |
 |---------------|-------|--------|
@@ -121,14 +125,30 @@ echo "Upstream: $(cd iccDEV && git rev-parse --short HEAD)"
 | Unchecked Begin() null | CWE-476 | Check return before Apply() |
 | Strip geometry overflow | CWE-122 | Bounds check in TIFF Open() |
 | Serialized CLUT zero-size limit | CWE-789 / CWE-400 | Reject no-payload encodings and pass the real payload bound to `Init()` |
+| Direct or indirect leak | CWE-401 | Repair ownership or cleanup on every exit path; do not suppress the report |
 
 ### 5. Severity Assessment
 
 ```bash
-ASAN_OPTIONS=print_scariness=1:halt_on_error=0:detect_leaks=0 \
-  cfl/bin/<fuzzer> <crash-file> 2>&1
+.github/scripts/icc-hostile-input-runner.sh --input <crash-file> --detect-leaks 1 --workdir "$PWD" -- cfl/bin/<fuzzer> -runs=1 @INPUT0@
 ```
 Do not add ASAN symbolize options or post-process stacks unless requested.
+
+Every `leak-*` artifact must use a freshly rebuilt address-sanitizer fuzzer
+with both ASAN leak checking and LibFuzzer `-detect_leaks=1`. A clean replay
+with leak detection disabled is not evidence that the leak is absent. Classify
+direct, indirect, and reachable allocations; identify the allocation and lost
+ownership paths; report affected bytes and objects; fix the responsible code;
+then rebuild and replay the same artifact. Do not close a leak as diagnosed
+without a code fix, or as fixed without a leak-on replay and a legitimate
+non-leaking control.
+
+For TIFF findings, never substitute a fixed image, pixel, row, strip, tile, or
+file-size cap for a streaming or arithmetic fix. Preserve classic TIFF and ICC
+payloads through their 32-bit serialized limit and BigTIFF through the
+platform file-offset limit. The hostile-input runner accepts explicit
+`--max-input-bytes` and `--max-output-bytes` containment limits for large
+replays; those limits do not define parser validity.
 
 Verify upstream impact with unpatched tools at `iccDEV/Build/Tools/` only inside
 the mandatory containment boundary.
@@ -151,12 +171,14 @@ For ProfilePlot findings, preserve the target mode and descriptor ID from
 
 ### 6. Fix and Verify
 
-1. Reproduce: `.github/scripts/icc-hostile-input-runner.sh --input <crash-file> --workdir "$PWD" -- cfl/bin/<fuzzer> -runs=1 @INPUT0@`
+1. Reproduce: `.github/scripts/icc-hostile-input-runner.sh --input <crash-file> --detect-leaks 1 --workdir "$PWD" -- cfl/bin/<fuzzer> -runs=1 @INPUT0@`
 2. Fix: Patch fuzzer or create `cfl/patches/NNN-*.patch`
 3. Patch-check: `.github/scripts/check-afl-cfl-patches.sh`
 4. Rebuild: `cd cfl && ./build.sh`
-5. Verify: Re-run crash file -- must exit 0 with no ASAN/UBSAN
-6. Document: Update patch table, commit reproducer
+5. Verify: Re-run the artifact and a legitimate control -- both must have no
+   ASAN/LSAN/UBSAN report
+6. Document: Report the diagnosis, ownership, fix, exact replay, and evidence;
+   preserve the supplied artifact outside tracked runtime bulk
 
 For ColorBleed converter changes, also run:
 
@@ -199,6 +221,7 @@ See `.github/prompts/iccdev-bisect-reproduction.prompt.md` for full workflow.
 ## References
 
 - `.github/prompts/triage-fuzzer-oom.prompt.md` -- OOM-specific workflow
+- `.github/prompts/triage-fuzzer-leak.prompt.md` -- leak-specific workflow
 - `.github/prompts/triage-cve-poc.prompt.md` -- CVE PoC analysis
 - `.github/instructions/cfl.instructions.md` -- Patch system details
 - `docs/pocs/iccdev-issue-reproductions.md` -- 63 PoC reproduction steps
