@@ -1,4 +1,4 @@
-# ICC Specification Documents — Ground Truth Reference
+# ICC Specification Documents - Ground Truth Reference
 
 These PDFs are the normative and supporting sources for ICC profile validation
 and PAWG assessment. Current executable behavior is defined by the checked-out
@@ -10,6 +10,7 @@ historical analyzer identifiers or totals.
 | Document | Version | Scope |
 |----------|---------|-------|
 | **ICC.1-2022-05.pdf** | v4.4 (126 pages) | Main profile specification - header layout, tag table, required tags, data types, PCS |
+| [HDR ColorSpace Profiles amendment](ICC.1_amendment_HDR_Profiles.pdf) | ICC.1:2022 amendment approved 2026-12-03 | Defines the HDR ColorSpace sub-class, CICP requirements, and SDR fallback transforms. [ICC original](https://media.color.org/ICC.1_amendment_HDR_Profiles.pdf) |
 | **ICC.2-2023.pdf** | v5.1 (iccMAX) | Extended profile specification - spectral PCS, MPE, calculator elements |
 | [Headroom Adaptive Gain Curve](icc1_amendment_headroom_adaptive_gain_curve.pdf) | ICC.1:2022 amendment approved 2026-10-19 | Replaces the April 2025 Adaptive Gain Curve amendment. [ICC amendment index](https://www.color.org/v4spec/) |
 | [CICP type update](icc1_amendment_cicptype.pdf) | ICC.1:2022 amendment approved 2026-10-19 | Optional chromaticity data for the CICP type. [ICC original](https://media.color.org/icc1_amendment_cicptype.pdf) |
@@ -21,6 +22,26 @@ corresponds to ICC.1:2022. ISO 20677:2019 was confirmed in 2024.
 [ICC specifications](https://www.color.org/icc_specs2/) |
 [ISO 15076-1](https://www.iso.org/standard/86740.html) |
 [ISO 20677](https://www.iso.org/standard/68806.html)
+
+## HDR implementation references
+
+The following PDF slide exports are from the
+[ICC HDR and Spectral Imaging Experts' Day](https://www.color.org/events/gjovik2026/)
+on 2026-09-21. They predate approval of the HAGC, CICP update, and HDR Profiles
+amendments above. Use them for implementation context, not current normative
+status or conformance requirements.
+
+| Presentation | Scope |
+|--------------|-------|
+| [Headroom Adaptive Gain Curve](gjovik2026-10-ronan_boitard-hagc.pdf), Ronan Boitard | Display headroom, ISO HDR stills, and HAGC metadata. [ICC original](https://media.color.org/gjovik2026-10-ronan_boitard-hagc.pdf) |
+| [New in ICC](gjovik2026-11-luke_wallis-new-in-icc.pdf), Luke Wallis | HDR working-group history and pre-approval status snapshot. [ICC original](https://media.color.org/gjovik2026-11-luke_wallis-new-in-icc.pdf) |
+| [HDR on the Web](gjovik2026-12-chris_cameron-hdr_on_the_web.pdf), Chris Cameron | HDR behavior on browser and software platforms. [ICC original](https://media.color.org/gjovik2026-12-chris_cameron-hdr_on_the_web.pdf) |
+| [Implementing HAGC in an AToB0 LUT](gjovik2026-13-luke_wallis-implementing-hagc-in-atob0-lut.pdf), Luke Wallis | An illustrative ICC v4 fallback LUT implementation. [ICC original](https://media.color.org/gjovik2026-13-luke_wallis-implementing-hagc-in-atob0-lut.pdf) |
+
+The live [ICC HDR metadata registry](https://registry.color.org/dicttype-metadata/)
+defines the current MDCV, CCV, CLL, and CRWL dictionary entries. Earlier context
+is available from the ICC's [2022 HDR Experts' Day](https://www.color.org/events/hdr-experts/)
+and [2024 HDR Stills Expert Day](https://www.color.org/events/tokyo2024-hdr-stills-expert-day/).
 
 ## HTML Overlays
 
@@ -69,7 +90,7 @@ corresponds to ICC.1:2022. ISO 20677:2019 was confirmed in 2024.
 
 | Document | Scope |
 |----------|-------|
-| **ICC.2-2019.pdf** | v5.0 (iccMAX) — superseded by ICC.2-2023 |
+| **ICC.2-2019.pdf** | v5.0 (iccMAX) - superseded by ICC.2-2023 |
 
 ## Errata
 
@@ -141,7 +162,6 @@ record for the general ICC5 annex was located.
 | Document | Scope |
 |----------|-------|
 | **ICCSpecRevision_25-02-10_dictType.pdf** | Dictionary type metadata structure revision (section 10.22) |
-| **ICCSpecRevision_25-02-10_dictType-1.pdf** | Dictionary type metadata (variant) |
 
 ## White Papers
 
@@ -155,7 +175,7 @@ record for the general ICC5 annex was located.
 
 | Document | Scope |
 |----------|-------|
-| **v2profiles_v4.pdf** | Version interop — CIELAB encoding differences between v2 and v4 |
+| **v2profiles_v4.pdf** | Version interop - CIELAB encoding differences between v2 and v4 |
 | **v4_matrix_entries.pdf** | s15Fixed16Number precision, matrix column constraints |
 | **Guidelines_on_the_use_of_negative_PCSXYZ_values.pdf** | Wide-gamut (BT.2020/DCI-P3) XYZ ranges |
 | **rfc1321.txt** | MD5 message-digest algorithm (profile ID calculation) |
