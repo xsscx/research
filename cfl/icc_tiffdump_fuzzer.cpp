@@ -128,6 +128,135 @@ static void mem_unmap(thandle_t, void*, toff_t) {}
 static void SilentTIFFErrorHandler(const char*, const char*, va_list) {}
 static void SilentTIFFWarningHandler(const char*, const char*, va_list) {}
 
+#if defined(__clang__)
+#define CFL_NO_SANITIZE_COVERAGE __attribute__((no_sanitize("coverage")))
+#else
+#define CFL_NO_SANITIZE_COVERAGE
+#endif
+
+static CFL_NO_SANITIZE_COVERAGE bool
+ReadTiffInteger(const uint8_t *data, size_t size, size_t offset,
+                size_t width, bool littleEndian, uint64_t &value) {
+  if (width == 0 || width > sizeof(value) || offset > size ||
+      width > size - offset) {
+    return false;
+  }
+
+  value = 0;
+  if (littleEndian) {
+    for (size_t i = 0; i < width; i++)
+      value |= static_cast<uint64_t>(data[offset + i]) << (i * 8);
+  }
+  else {
+    for (size_t i = 0; i < width; i++)
+      value = (value << 8) | data[offset + i];
+  }
+
+  return true;
+}
+
+// Reject malformed main-directory tables before libtiff turns arbitrary image
+// bytes into thousands of synthetic tags. Such tags create artificial coverage
+// and make libFuzzer retain many full-size TIFF mutations. This validates the
+// TIFF ordering and bounds rules without imposing a file-size or IFD-size cap.
+static CFL_NO_SANITIZE_COVERAGE bool
+HasValidTiffDirectoryLayout(const uint8_t *data, size_t size) {
+  if (size < 8)
+    return false;
+
+  const bool littleEndian = data[0] == 'I' && data[1] == 'I';
+  const bool bigEndian = data[0] == 'M' && data[1] == 'M';
+  if (!littleEndian && !bigEndian)
+    return false;
+
+  uint64_t version = 0;
+  if (!ReadTiffInteger(data, size, 2, 2, littleEndian, version))
+    return false;
+
+  size_t countWidth = 0;
+  size_t entryWidth = 0;
+  size_t nextWidth = 0;
+  uint64_t ifdOffset = 0;
+  if (version == 42) {
+    countWidth = 2;
+    entryWidth = 12;
+    nextWidth = 4;
+    if (!ReadTiffInteger(data, size, 4, 4, littleEndian, ifdOffset))
+      return false;
+  }
+  else if (version == 43) {
+    uint64_t offsetWidth = 0;
+    uint64_t reserved = 0;
+    if (size < 16 ||
+        !ReadTiffInteger(data, size, 4, 2, littleEndian, offsetWidth) ||
+        !ReadTiffInteger(data, size, 6, 2, littleEndian, reserved) ||
+        offsetWidth != 8 || reserved != 0 ||
+        !ReadTiffInteger(data, size, 8, 8, littleEndian, ifdOffset)) {
+      return false;
+    }
+    countWidth = 8;
+    entryWidth = 20;
+    nextWidth = 8;
+  }
+  else {
+    return false;
+  }
+
+  if (!ifdOffset)
+    return false;
+
+  // The processing loop below can cause libtiff to load at most 17 main IFDs:
+  // 16 processed directories plus the directory that terminates the loop.
+  uint64_t visitedOffsets[17] = {};
+  for (size_t directory = 0; directory < 17; directory++) {
+    for (size_t previous = 0; previous < directory; previous++) {
+      if (visitedOffsets[previous] == ifdOffset)
+        return false;
+    }
+    visitedOffsets[directory] = ifdOffset;
+
+    if (ifdOffset > size || countWidth > size - static_cast<size_t>(ifdOffset))
+      return false;
+
+    uint64_t entryCount = 0;
+    if (!ReadTiffInteger(data, size, static_cast<size_t>(ifdOffset),
+                         countWidth, littleEndian, entryCount)) {
+      return false;
+    }
+
+    const size_t entriesOffset = static_cast<size_t>(ifdOffset) + countWidth;
+    if (nextWidth > size - entriesOffset ||
+        entryCount > (size - entriesOffset - nextWidth) / entryWidth) {
+      return false;
+    }
+
+    uint64_t previousTag = 0;
+    for (uint64_t entry = 0; entry < entryCount; entry++) {
+      const size_t entryOffset =
+          entriesOffset + static_cast<size_t>(entry) * entryWidth;
+      uint64_t tag = 0;
+      if (!ReadTiffInteger(data, size, entryOffset, 2, littleEndian, tag) ||
+          (entry && tag < previousTag)) {
+        return false;
+      }
+      previousTag = tag;
+    }
+
+    const size_t nextOffset =
+        entriesOffset + static_cast<size_t>(entryCount) * entryWidth;
+    if (!ReadTiffInteger(data, size, nextOffset, nextWidth, littleEndian,
+                         ifdOffset)) {
+      return false;
+    }
+    if (!ifdOffset || directory == 16)
+      return true;
+  }
+
+  return true;
+}
+
+#undef CFL_NO_SANITIZE_COVERAGE
+
 extern "C" int LLVMFuzzerInitialize(int *argc, char ***argv) {
   (void)argc;
   (void)argv;
@@ -245,6 +374,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         (data[0] == 'M' && data[1] == 'M'))) {
     return 0;
   }
+  if (!HasValidTiffDirectoryLayout(data, size))
+    return 0;
 
   // ================================================================
   // Phase 1: In-memory libtiff processing (raw TIFF API coverage)
