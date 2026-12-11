@@ -378,6 +378,18 @@ cfl_install_curated_seeds() {
   local digest
 
   case "$fuzzer" in
+    icc_connect_fuzzer)
+      seed="$script_dir/../test-profiles/sRGB_D65_MAT.icc"
+      if [[ -f "$seed" ]]; then
+        # A real tagged profile plus control trailers keeps both CMM paths
+        # reachable when max_len is derived from a small imported corpus.
+        cp "$seed" "$corpus_dir/sRGB_D65_MAT.icc"
+        cp "$seed" "$corpus_dir/sRGB_D65_MAT-embedded-threaded.icc"
+        printf '\005\002\000\001' >> "$corpus_dir/sRGB_D65_MAT-embedded-threaded.icc"
+        cp "$seed" "$corpus_dir/sRGB_D65_MAT-file-named-threaded.icc"
+        printf '\006\002\000\001' >> "$corpus_dir/sRGB_D65_MAT-file-named-threaded.icc"
+      fi
+      ;;
     icc_specsep_fuzzer)
       # Raw TIFF seeds reach native split; SSP3 bundles retain assembly coverage.
       python3 "$script_dir/../.github/scripts/generate-cfl-specsep-seeds.py" \

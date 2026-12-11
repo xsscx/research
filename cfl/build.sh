@@ -2,9 +2,9 @@
 #
 # CFL Local Build - instrumented LibFuzzer or sanitizer corpus replay
 #
-# Clones iccDEV, builds static libraries, then compiles all fuzzers.
+# Reuses or clones iccDEV, builds static libraries, then compiles all fuzzers.
 #
-# Usage:  ./build.sh                         # build all fuzzers against upstream master
+# Usage:  ./build.sh                         # reuse iccDEV, or clone master if absent
 #         ./build.sh clean                   # remove build artifacts and exit
 #         ./build.sh clean --with-patches    # clean, then rebuild with patches
 #         ./build.sh --sanitizer memory
@@ -34,6 +34,8 @@ WITH_PATCHES="${CFL_WITH_PATCHES:-0}"
 REFRESH_ICCDEV="${CFL_REFRESH_ICCDEV:-0}"
 KEEP_ICCDEV="${CFL_KEEP_ICCDEV:-0}"
 ICCDEV_REF="${CFL_ICCDEV_REF:-master}"
+ICCDEV_REF_EXPLICIT=0
+[[ -n "${CFL_ICCDEV_REF:-}" ]] && ICCDEV_REF_EXPLICIT=1
 SANITIZER_MODE="${CFL_SANITIZER:-address}"
 TARGET_FUZZER=""
 DEFAULT_ICCDEV_DIR="$SCRIPT_DIR/iccDEV"
@@ -218,7 +220,8 @@ usage() {
   echo "  clean             remove build artifacts; continue when build options follow"
   echo "  --with-patches    apply local patches from cfl/patches"
   echo "  --target NAME     build only one named fuzzer (for example, icc_specsep_fuzzer)"
-  echo "  --branch REF      clone/fetch the named iccDEV branch or tag (default: master)"
+  echo "  --branch REF      use the named iccDEV branch or tag (default: master)"
+  echo "                    existing checkout must match REF unless refreshed"
   echo "  --ref REF         alias for --branch"
   echo "  --keep-iccdev     preserve current cfl/iccDEV source edits"
   echo "  --sanitizer MODE  address (default), memory, or thread"
@@ -250,11 +253,12 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --branch|--ref)
-      if [[ $# -lt 2 || "$2" == --* ]]; then
+      if [[ $# -lt 2 || -z "$2" || "$2" == --* ]]; then
         echo "[FAIL] ERROR: $1 requires an iccDEV branch or tag"
         exit 1
       fi
       ICCDEV_REF="$2"
+      ICCDEV_REF_EXPLICIT=1
       BUILD_AFTER_CLEAN=1
       shift 2
       ;;
@@ -389,6 +393,32 @@ if [ "${CLEAN:-0}" = "1" ]; then
   fi
 fi
 
+if [[ "$ICCDEV_REF_EXPLICIT" = "1" && "$REFRESH_ICCDEV" != "1" &&
+      -e "$ICCDEV_DIR/.git" ]]; then
+  requested_ref=""
+  for candidate in "refs/heads/$ICCDEV_REF" "refs/tags/$ICCDEV_REF" \
+      "refs/remotes/origin/$ICCDEV_REF"; do
+    if git -C "$ICCDEV_DIR" show-ref --verify --quiet "$candidate"; then
+      requested_ref="$candidate"
+      break
+    fi
+  done
+  if [[ -z "$requested_ref" ]]; then
+    echo "[FAIL] ERROR: requested iccDEV ref is not available locally: $ICCDEV_REF" >&2
+    echo "       Use --refresh-iccdev to fetch it." >&2
+    exit 1
+  fi
+  requested_commit="$(git -C "$ICCDEV_DIR" rev-parse "$requested_ref^{commit}")"
+  current_commit="$(git -C "$ICCDEV_DIR" rev-parse HEAD)"
+  if [[ "$current_commit" != "$requested_commit" ]]; then
+    echo "[FAIL] ERROR: existing iccDEV checkout does not match $ICCDEV_REF" >&2
+    echo "       Current: $current_commit" >&2
+    echo "       Requested: $requested_commit" >&2
+    echo "       Select the local ref first, or use --refresh-iccdev to fetch and reset it." >&2
+    exit 1
+  fi
+fi
+
 for tool in "$CC" "$CXX" cmake pkg-config; do
   if ! command -v "$tool" &>/dev/null; then
     echo "[FAIL] ERROR: $tool not found. Install it and retry."
@@ -479,7 +509,11 @@ echo "Compiler:  $($CXX --version | head -1)"
 echo "CMake:     $(cmake --version | head -1)"
 echo "Cores:     $NPROC"
 echo "Output:    $OUTPUT_DIR"
-echo "iccDEV ref: $ICCDEV_REF"
+if [[ "$ICCDEV_REF_EXPLICIT" = "1" || "$REFRESH_ICCDEV" = "1" ]]; then
+  echo "iccDEV ref: $ICCDEV_REF"
+else
+  echo "iccDEV ref: existing checkout (master if absent)"
+fi
 echo "Sanitizer: $SANITIZER_MODE"
 echo "Target:    ${TARGET_FUZZER:-all}"
 echo ""
@@ -493,7 +527,8 @@ fi
 echo "  Coverage: $COVERAGE_FLAGS"
 
 banner "Step 1: iccDEV source"
-if git -C "$ICCDEV_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+if [[ -e "$ICCDEV_DIR/.git" ]] &&
+   git -C "$ICCDEV_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   if [ "$REFRESH_ICCDEV" = "1" ]; then
     echo "Refreshing existing checkout from origin/$ICCDEV_REF"
     git -C "$ICCDEV_DIR" fetch --depth 1 origin "$ICCDEV_REF"

@@ -1,11 +1,12 @@
 # CFL - LibFuzzer Harnesses for iccDEV
 
-Last updated: 2026-11-25
+Last updated: 2026-12-11
 
 `cfl/` contains the LibFuzzer side of the iccDEV fuzzing workflow: active
 harnesses, sanitizer builds, dictionaries, and seed material. The default build
-uses upstream `master` without local source patches; `--with-patches` enables
-the optional CFL patch stack for explicit comparison runs.
+reuses the nested iccDEV checkout, or clones upstream `master` if absent, without
+local source patches. `--with-patches` enables the optional CFL patch stack for
+explicit comparison runs.
 
 Use `cfl/fuzzers.sh` as the source of truth for the current fuzzer list.
 
@@ -22,7 +23,9 @@ cd ~/research && git fetch origin main && git merge --ff-only origin/main && cd 
 
 Copy and paste the line unchanged on each client. When `clean` is combined with
 build options, the script cleans and then rebuilds; do not manually remove
-`iccDEV` or `bin`.
+`iccDEV` or `bin`. `clean` removes the nested checkout before cloning the named
+branch. Without `clean`, an explicit `--branch` must match the existing local
+revision or be combined with `--refresh-iccdev` to fetch and reset it.
 
 ```bash
 # Build current upstream master.
@@ -60,6 +63,13 @@ cd cfl && ./status.sh
 cd cfl && ./status.sh --detail
 cd cfl && ./status.sh --json | jq .
 ```
+
+For one background campaign, run `cd ~/research/cfl && ./start.sh connect`,
+replacing `connect` with one alias or full fuzzer name from `./start.sh --help`.
+The launcher supplies the per-fuzzer corpus, dictionary, limits, temporary
+directory, and `runs/<fuzzer>/current.log`. Pass `--time SECONDS` only for a
+bounded run. If `--runs-dir DIR` is set, read the log under
+`DIR/<fuzzer>/current.log`.
 
 ## Fuzzers
 
@@ -266,6 +276,13 @@ repository ceiling; add representative large profiles when testing those
 lanes. Keep RSS and per-input timeouts as the resource controls. This matters
 for conversion lanes: a 3.8 MiB ICC QA input has been observed to serialize to
 more than 85 MiB of JSON.
+
+The Connect launcher installs one real tagged ICC profile and two copies with
+four-byte controls for embedded and file-backed CMM paths. This keeps those
+paths reachable when an imported corpus contains only tiny profiles. With
+`--install-seeds 0`, provide representative tagged profiles including one with
+four trailing control bytes before starting; `--max-len 0` otherwise fixes the
+mutation ceiling at the largest existing input.
 
 `icc_fromxml_fuzzer` now follows the `iccFromXml` CLI envelope for the default
 import path, `-noid`, and `-v=<schema>` validation path on each parseable XML

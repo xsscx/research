@@ -64,6 +64,11 @@ that separate checkout is available. Override its location with
 ./afl/stop.sh dump
 ```
 
+`./afl/start.sh` takes one target per call; list names with `--list` and
+assign each campaign once across the fleet. It stages seeds automatically for
+an empty input corpus. For an ICC profile target, `--mode mopt --mutator icc`
+combines exploration, MOpt, and the structured profile mutator.
+
 The AFL tool build requires `pkg-config` and the libheif development package.
 An existing `afl/iccDEV` checkout is intentionally kept local; if it predates
 the registered HEIF, tiled TIFF, or TIFF-directory CLI contracts, refresh it
@@ -228,16 +233,18 @@ the split lane:
 
 ```bash
 ./build.sh --with-patches --branch ci-qa-pr-specsep-improvements --refresh-iccdev --clean --require-specsep-split
-./start.sh specseptotiff-split --seed-only
 ./start.sh specseptotiff-split --run-time 60
 ```
+
+A normal start prepares split seeds when the input corpus is empty. Use
+`--seed-only` only when preparing seeds without launching AFL.
 
 For an existing campaign, prepare the new seeds and import them into AFL's
 saved queue before resuming. `--reseed` alone only updates `input/`, while a
 resumed AFL instance uses `-i-` and reads its saved queue.
 
 ```bash
-./start.sh specseptotiff-split --seed-only
+./start.sh specseptotiff-split --seed-only --reseed
 afl-addseeds -o ./afl-specseptotiff-split/output ./support/specseptotiff-split/seed-lzw.tif ./support/specseptotiff-split/seed-tiled.tif ./support/specseptotiff-split/seed-bigtiff.tif
 ./start.sh specseptotiff-split
 ```
