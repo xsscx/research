@@ -3,6 +3,9 @@
 `afl/` fuzzes real iccDEV command-line tools with AFL++ instrumentation. This
 complements `cfl/`, which uses LibFuzzer harnesses.
 
+For multi-VM refresh, rebuild, assignment, and restart commands, see
+[AFL/CFL fleet operations](fleet-operations.md).
+
 Use `afl/targets.sh` as the source of truth for available targets and seed
 policy. Edit `afl/iccapply-args.conf` to change `iccApply*` target argv.
 
@@ -256,6 +259,12 @@ CFL complements these lanes through its `profileplot` alias, which selects the
 in-memory `icc_profilevisualize_fuzzer` and renders every enumerated descriptor
 without CLI or filesystem coverage.
 
+The legacy `profilevisualize` lanes remain available for the older
+`iccProfileVisualize` CLI. That tool derives TIFF names beside its input, so the
+launcher screens temporary copies rather than files in `test-profiles/` or any
+other source corpus. If a running campaign predates this policy, stop it before
+reseeding; running AFL processes do not reload launcher changes.
+
 ### Full-size hybrid image lane
 
 `applyprofiles-hybrid-embedded` mutates the complete generated 600x420
@@ -271,7 +280,7 @@ Ubuntu, install them with `sudo apt-get install libtiff-tools`.
 
 This lane does not set a seed or generated-input byte cap. The pinned AFL++
 runtime is 5.04a development commit
-`441e2cdbd690c00174b1fa54d0b144bbc24a736c`,
+`e6ab74ad78837f553e25404a8f4bc0cc9bc33e16`,
 built with `-j32` and a configurable 64 MiB default `MAX_FILE` safety bound by
 `afl/build-afl-runtime.sh`. Image seed discovery is uncapped; set
 `AFL_MAX_FILE_BYTES` when building for inputs above the default. `start.sh`

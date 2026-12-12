@@ -1,0 +1,514 @@
+{
+  "IccProfile": {
+    "Tags": [
+      {
+        "profileDescriptionTag": {
+          "data": {
+            "type": "multiLocalizedUnicodeType",
+            "localizedStrings": [
+              {
+                "text": "iccDEV CLI preview and gamut fixture",
+                "country": "US",
+                "language": "en"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "copyrightTag": {
+          "data": {
+            "type": "multiLocalizedUnicodeType",
+            "localizedStrings": [
+              {
+                "text": "CC0-1.0 test fixture; no measured color data",
+                "country": "US",
+                "language": "en"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "mediaWhitePointTag": {
+          "data": {
+            "type": "XYZArrayType",
+            "XYZ": [
+              [
+                0.964202880859375,
+                1.0,
+                0.8249053955078125
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "AToB0Tag": {
+          "data": {
+            "type": "lut16Type",
+            "aCurves": [
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              },
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              },
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              }
+            ],
+            "bCurves": [
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              },
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              },
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              }
+            ],
+            "clut": {
+              "precision": 2,
+              "data": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                65535,
+                0,
+                65535,
+                0,
+                0,
+                65535,
+                65535,
+                65535,
+                0,
+                0,
+                65535,
+                0,
+                65535,
+                65535,
+                65535,
+                0,
+                65535,
+                65535,
+                65535
+              ],
+              "gridPoints": [
+                2,
+                2,
+                2
+              ]
+            },
+            "outputChannels": 3,
+            "inputChannels": 3
+          }
+        }
+      },
+      {
+        "BToA0Tag": {
+          "data": {
+            "type": "lut16Type",
+            "aCurves": [
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              },
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              },
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              }
+            ],
+            "bCurves": [
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              },
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              },
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              }
+            ],
+            "clut": {
+              "precision": 2,
+              "data": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                65535,
+                0,
+                65535,
+                0,
+                0,
+                65535,
+                65535,
+                65535,
+                0,
+                0,
+                65535,
+                0,
+                65535,
+                65535,
+                65535,
+                0,
+                65535,
+                65535,
+                65535
+              ],
+              "gridPoints": [
+                2,
+                2,
+                2
+              ]
+            },
+            "outputChannels": 3,
+            "inputChannels": 3
+          }
+        }
+      },
+      {
+        "preview0Tag": {
+          "data": {
+            "type": "lut16Type",
+            "aCurves": [
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              },
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              },
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              }
+            ],
+            "bCurves": [
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              },
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              },
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              }
+            ],
+            "clut": {
+              "precision": 2,
+              "data": [
+                16384,
+                32768,
+                32768,
+                16384,
+                32768,
+                32768,
+                16384,
+                32768,
+                32768,
+                16384,
+                32768,
+                32768,
+                16384,
+                32768,
+                32768,
+                16384,
+                32768,
+                32768,
+                16384,
+                32768,
+                32768,
+                16384,
+                32768,
+                32768
+              ],
+              "gridPoints": [
+                2,
+                2,
+                2
+              ]
+            },
+            "outputChannels": 3,
+            "inputChannels": 3
+          }
+        }
+      },
+      {
+        "preview1Tag": {
+          "data": {
+            "type": "lut16Type",
+            "aCurves": [
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              },
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              },
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              }
+            ],
+            "bCurves": [
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              },
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              },
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              }
+            ],
+            "clut": {
+              "precision": 2,
+              "data": [
+                32768,
+                32768,
+                32768,
+                32768,
+                32768,
+                32768,
+                32768,
+                32768,
+                32768,
+                32768,
+                32768,
+                32768,
+                32768,
+                32768,
+                32768,
+                32768,
+                32768,
+                32768,
+                32768,
+                32768,
+                32768,
+                32768,
+                32768,
+                32768
+              ],
+              "gridPoints": [
+                2,
+                2,
+                2
+              ]
+            },
+            "outputChannels": 3,
+            "inputChannels": 3
+          }
+        }
+      },
+      {
+        "preview2Tag": {
+          "data": {
+            "type": "lut16Type",
+            "aCurves": [
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              },
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              },
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              }
+            ],
+            "bCurves": [
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              },
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              },
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              }
+            ],
+            "clut": {
+              "precision": 2,
+              "data": [
+                49151,
+                32768,
+                32768,
+                49151,
+                32768,
+                32768,
+                49151,
+                32768,
+                32768,
+                49151,
+                32768,
+                32768,
+                49151,
+                32768,
+                32768,
+                49151,
+                32768,
+                32768,
+                49151,
+                32768,
+                32768,
+                49151,
+                32768,
+                32768
+              ],
+              "gridPoints": [
+                2,
+                2,
+                2
+              ]
+            },
+            "outputChannels": 3,
+            "inputChannels": 3
+          }
+        }
+      },
+      {
+        "gamutTag": {
+          "data": {
+            "type": "lut16Type",
+            "aCurves": [
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              }
+            ],
+            "bCurves": [
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              },
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              },
+              {
+                "size": 2,
+                "curveType": "identity",
+                "type": "Curve"
+              }
+            ],
+            "clut": {
+              "precision": 2,
+              "data": [
+                65535,
+                65535,
+                65535,
+                65535,
+                65535,
+                65535,
+                65535,
+                65535
+              ],
+              "gridPoints": [
+                2,
+                2,
+                2
+              ]
+            },
+            "outputChannels": 1,
+            "inputChannels": 3
+          }
+        }
+      }
+    ],
+    "Header": {
+      "ProfileID": "39a4cbf10792ee48e24ed5f07d1d9e14",
+      "PCSIlluminant": [
+        0.964202880859375,
+        1.0,
+        0.8249053955078125
+      ],
+      "CMMFlags": {
+        "UseWithEmbeddedDataOnly": false,
+        "EmbeddedInFile": false
+      },
+      "ProfileCreator": "",
+      "PreferredCMMType": "ICCD",
+      "ProfileDeviceClass": "mntr",
+      "DataColourSpace": "RGB ",
+      "ProfileFileSignature": "acsp",
+      "CreationDateTime": "2026-12-12T12:00:00",
+      "RenderingIntent": "Perceptual",
+      "PCS": "Lab ",
+      "PrimaryPlatform": "",
+      "DeviceManufacturer": "",
+      "ProfileVersion": "4.40",
+      "DeviceModel": "",
+      "DeviceAttributes": {
+        "MediaColour": "colour",
+        "MediaPolarity": "positive",
+        "GlossyOrMatte": "glossy",
+        "ReflectiveOrTransparency": "reflective"
+      }
+    }
+  }
+}

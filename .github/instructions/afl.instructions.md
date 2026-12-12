@@ -24,6 +24,12 @@ After editing an apply-tool argument array, run
 with `./afl/start.sh TARGET --show-argv`. Stop and restart the target before
 testing because running AFL processes do not reload the config.
 
+Seed screening must not modify a source corpus. A CLI that derives output names
+from `@@` must set `SEED_DRY_RUN_ISOLATE_INPUT_TARGET=1`, so `start.sh` screens a
+temporary copy and removes all derived files with it. `iccProfileVisualize` is
+the current file-writing example; do not pass tracked profile paths directly to
+its seed dry run.
+
 ## JPEG AFL Seed Contract
 
 The `jpegdump` and `jpegdump-inject` lanes fuzz JPEG media only. They must seed
@@ -77,7 +83,7 @@ instrumented static libc++ because linking the tools to the system's
 uninstrumented libstdc++ produces invalid shadow-state reports.
 
 The runtime builder pins AFL++ 5.04a development commit
-`441e2cdbd690c00174b1fa54d0b144bbc24a736c`, selects the `llvm-config` matching
+`e6ab74ad78837f553e25404a8f4bc0cc9bc33e16`, selects the `llvm-config` matching
 the system Clang major, and uses `-j32`. Its compiled large-input safety bound
 defaults to 64 MiB and can be raised with `AFL_MAX_FILE_BYTES`; image seed
 discovery has no repository byte cap. The

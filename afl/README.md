@@ -166,7 +166,7 @@ AFL_BASE=$PWD/afl/cmplog ./afl/start.sh fromcube --fresh --reseed --cmplog-binar
 
 `build.sh` uses the system `clang`/`clang++` and compatible AFL++ wrappers.
 `build-afl-runtime.sh` checks out AFL++ 5.04a development commit
-`441e2cdbd690c00174b1fa54d0b144bbc24a736c`, configures a 64 MiB default
+`e6ab74ad78837f553e25404a8f4bc0cc9bc33e16`, configures a 64 MiB default
 large-input safety bound, and installs the matching runtime and compiler
 wrappers. Set `AFL_MAX_FILE_BYTES` when still larger images are required;
 image seed discovery itself has no repository byte cap.
@@ -235,6 +235,10 @@ the split lane:
 ./build.sh --with-patches --branch ci-qa-pr-specsep-improvements --refresh-iccdev --clean --require-specsep-split
 ./start.sh specseptotiff-split --run-time 60
 ```
+
+`--refresh-iccdev` force-resets the isolated `afl/iccDEV` checkout before the
+tracked AFL patches are reapplied. Repeated fleet rebuilds do not require
+deleting `iccDEV` or `bin` by hand; `--clean` supplies the clean build tree.
 
 A normal start prepares split seeds when the input corpus is empty. Use
 `--seed-only` only when preparing seeds without launching AFL.
@@ -585,6 +589,10 @@ fixture before starting:
 The list lane emits descriptor JSON, the graph lane fixes `chroma:xy`, and the
 raster lane fixes `clut:A2B0` while writing samples beneath the process scratch
 prefix.
+
+The legacy `profilevisualize` lanes invoke a CLI that writes derived TIFFs
+beside its input. Their seed dry runs therefore use disposable input copies.
+Never screen those lanes against tracked source paths without that isolation.
 
 ## Artifact Policy
 

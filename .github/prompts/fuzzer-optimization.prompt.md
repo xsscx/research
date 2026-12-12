@@ -17,6 +17,12 @@ synthetic fixtures, test-only harnesses, or new validation scripts. Use the
 existing fuzzer with real corpus inputs and preserved artifacts for decisive
 before/after evidence.
 
+For fleet work, begin with the live `status.sh --json` output and process
+command lines from every node. Treat documented sharding as an available tool,
+not as deployed state. Record productive manual assignments before proposing a
+change, and include an explicit bounded `icc_cfg_fuzzer` QA run because config
+QA is intentionally absent from the continuous CFL schedule.
+
 If this prompt is used for a repeated correction or wrap-up request, do not run
 a full optimization pass. Patch the named fuzzer policy or script, run the
 targeted validator or seed-only command that proves the fix, then commit and
@@ -82,7 +88,7 @@ Targets: ICC profiles -> profile/dump/deep_dump/toxml fuzzers; TIFF files -> tif
 For AFL `jpegdump` and `jpegdump-inject`, seed only `.jpg`/`.jpeg` files with
 embedded ICC profiles from `fuzz/graphics/jpg`; do not use raw `.icc` seeds.
 Before optimizing AFL lanes, run `./afl/build-afl-runtime.sh`; it pins AFL++
-5.04a development commit `441e2cdbd690c00174b1fa54d0b144bbc24a736c`,
+5.04a development commit `e6ab74ad78837f553e25404a8f4bc0cc9bc33e16`,
 `-j32`, and configurable large-input support with a 64 MiB default safety
 bound.
 Keep `applyprofiles-hybrid-embedded` on its complete generated TIFF and validate

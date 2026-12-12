@@ -400,7 +400,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             for (int intent_index = 0; intent_index < intent_count; intent_index++) {
                 int intent = intent_count == 4
                                  ? intent_index
-                                 : static_cast<int>((header_intent + lut_type) % 4);
+                                 : static_cast<int>(
+                                       (header_intent % 4 +
+                                        static_cast<icUInt32Number>(lut_type % 4)) % 4);
                 CIccCfgProfilePtr cfg = MakeConfig(
                     profile_file.Path(), lut_type, intent,
                     static_cast<icNamedColorOverprintType>(overprint));

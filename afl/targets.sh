@@ -358,13 +358,14 @@ afl_configure_target() {
     local rgb_8_legacy_data="$REPO_ROOT/docs/Testing/test-data/rgb-8bit.txt"
     local rgb_16_data="$REPO_ROOT/docs/iccDEV/Tools/test-data/test-data-rgb-16bit.txt"
     local rgb_float_data="$REPO_ROOT/docs/iccDEV/Tools/test-data/test-data-rgb-float.txt"
-    local named_silver_data="$REPO_ROOT/iccDEV/Testing/Named/NamedColorSilverOnly.txt"
+    local named_silver_data
     local srgb_profile
     local fixed_tiff
     local fixed_observer
     local fixed_jpeg
     local fixed_plot_profile
     local iccdev_testing_dir
+    local named_support_dir
     local hybrid_source_dir
     local hybrid_support_dir
     local fromxml_kind
@@ -396,6 +397,8 @@ afl_configure_target() {
     iccdev_testing_dir="$(afl_first_existing \
         "$REPO_ROOT/iccDEV/Testing" \
         "$REPO_ROOT/afl/iccDEV/Testing")"
+    named_support_dir="$REPO_ROOT/afl/support/named"
+    named_silver_data="$iccdev_testing_dir/Named/NamedColorSilverOnly.txt"
     hybrid_source_dir="$(afl_first_existing \
         "$REPO_ROOT/iccDEV/Testing/hybrid" \
         "$REPO_ROOT/afl/iccDEV/Testing/hybrid")"
@@ -420,6 +423,7 @@ afl_configure_target() {
     SEED_DRY_RUN_TARGET=0
     SEED_DRY_RUN_REQUIRE_ZERO_TARGET=0
     SEED_DRY_RUN_TIMEOUT=5
+    SEED_DRY_RUN_ISOLATE_INPUT_TARGET=0
     SEED_FILES_SKIP_DRY_RUN_TARGET=0
     SEED_INCLUDE_REGEX=""
     SEED_EXCLUDE_REGEX=""
@@ -434,6 +438,10 @@ afl_configure_target() {
     FROMXML_INCLUDES_NEEDS_SUPPORT=0
     ISOLATED_WORK_NEEDS_SUPPORT=0
     ISOLATED_WORK_FILES=()
+    NAMED_SUPPORT_NEEDS=0
+    NAMED_SOURCE_DIR="$iccdev_testing_dir/Named"
+    NAMED_COLOR_PROFILE="$named_support_dir/NamedColor.icc"
+    NAMED_COLOR_V4_PROFILE="$named_support_dir/NamedColorV4.icc"
     FROMXML_INCLUDES_MANIFEST="$REPO_ROOT/afl/fromxml-includes.manifest"
     FROMXML_INCLUDES_SOURCE_DIR="$(afl_first_existing \
         "$REPO_ROOT/iccDEV/Testing" \
@@ -499,12 +507,13 @@ afl_configure_target() {
                 AFL_DIR="$AFL_BASE/afl-applynamedcmm-cfg"
                 AFL_WORK_DIR="$AFL_BASE/work/applynamedcmm-cfg/root"
                 ISOLATED_WORK_NEEDS_SUPPORT=1
+                NAMED_SUPPORT_NEEDS=1
                 ISOLATED_WORK_FILES=(
                     "$REPO_ROOT/test-profiles/sRGB_D65_MAT.icc"
                     "$rgb_data"
                     "$REPO_ROOT/docs/Testing/test-data/rgb-float.txt"
                     "$REPO_ROOT/fuzz/graphics/icc/sbo-CIccCalculatorFunc-Apply-IccMpeCalc_cpp-Line3873.icc"
-                    "$REPO_ROOT/iccDEV/Testing/Named/NamedColorV4.icc"
+                    "$NAMED_COLOR_V4_PROFILE"
                 )
                 DICT="$REPO_ROOT/cfl/icc_cfg.dict"
                 SEED_MAX_BYTES=262144
@@ -525,8 +534,9 @@ afl_configure_target() {
                 TARGET_NOTE="ApplyNamedCmm JSON config lane: fuzzes the first-class -cfg command-line mode."
             elif [[ "$target" == applynamedcmm-named-spectral ]]; then
                 AFL_DIR="$AFL_BASE/afl-applynamedcmm-named-spectral"
-                SEED_FILES=("$REPO_ROOT/iccDEV/Testing/Named/NamedColor.icc")
-                SEED_DIRS=("$REPO_ROOT/iccDEV/Testing/Named")
+                NAMED_SUPPORT_NEEDS=1
+                SEED_FILES=("$NAMED_COLOR_PROFILE")
+                SEED_DIRS=("$named_support_dir")
                 SEED_LIMIT=64
                 SEED_DRY_RUN_TARGET=1
                 SEED_DRY_RUN_REQUIRE_ZERO_TARGET=1
@@ -1198,6 +1208,7 @@ afl_configure_target() {
             SEED_MAX_BYTES=262144
             SEED_FILE_TYPE_REGEX='^(color profile|ColorSync color profile|data)'
             SEED_DRY_RUN_TARGET=1
+            SEED_DRY_RUN_ISOLATE_INPUT_TARGET=1
             if [[ "$target" == "profilevisualize-fast" ]]; then
                 SEED_MAX_BYTES=8192
                 SEED_LIMIT=96
@@ -1841,11 +1852,46 @@ afl_prepare_isolated_work_files() {
     fi
 }
 
+afl_prepare_named_support_files() {
+    local source_file
+    local destination
+    local temporary
+
+    if [[ "${NAMED_SUPPORT_NEEDS:-0}" -ne 1 ]]; then
+        return 0
+    fi
+    if [[ ! -x "$BIN_DIR/iccFromXml" ]]; then
+        echo "ERROR: Named-color AFL lanes require iccFromXml in $BIN_DIR" >&2
+        return 1
+    fi
+
+    mkdir -p "$(dirname "$NAMED_COLOR_PROFILE")"
+    for source_file in NamedColor.xml NamedColorV4.xml; do
+        if [[ ! -f "$NAMED_SOURCE_DIR/$source_file" ]]; then
+            echo "ERROR: Named-color XML fixture not found: $NAMED_SOURCE_DIR/$source_file" >&2
+            return 1
+        fi
+        case "$source_file" in
+            NamedColor.xml) destination="$NAMED_COLOR_PROFILE" ;;
+            NamedColorV4.xml) destination="$NAMED_COLOR_V4_PROFILE" ;;
+        esac
+        temporary="${destination}.tmp"
+        rm -f -- "$temporary"
+        if ! "$BIN_DIR/iccFromXml" "$NAMED_SOURCE_DIR/$source_file" "$temporary" >/dev/null; then
+            rm -f -- "$temporary"
+            echo "ERROR: Failed to generate named-color fixture: $destination" >&2
+            return 1
+        fi
+        mv -f -- "$temporary" "$destination"
+    done
+}
+
 afl_prepare_target_support_files() {
     local target="$1"
 
     afl_prepare_hybrid_support_files || return 1
     afl_prepare_fromxml_include_support_files || return 1
+    afl_prepare_named_support_files || return 1
     afl_prepare_isolated_work_files || return 1
 
     case "$target" in

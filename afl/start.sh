@@ -803,6 +803,8 @@ prune_existing_seed_corpus() {
 
 seed_file_dry_run_ok() {
     local seed_file="$1"
+    local dry_run_input="$seed_file"
+    local dry_run_dir=""
     local exit_code=0
     local output
     local dry_run_args=()
@@ -812,9 +814,18 @@ seed_file_dry_run_ok() {
         return 0
     fi
 
+    if [[ "${SEED_DRY_RUN_ISOLATE_INPUT_TARGET:-0}" -eq 1 ]]; then
+        dry_run_dir=$(mktemp -d "${TMPDIR:-/tmp}/iccdev-afl-seed.XXXXXX") || return 1
+        dry_run_input="$dry_run_dir/$(basename "$seed_file")"
+        if ! cp -- "$seed_file" "$dry_run_input"; then
+            rmdir -- "$dry_run_dir" 2>/dev/null || true
+            return 1
+        fi
+    fi
+
     for arg in "${AFL_ARGS[@]}"; do
         if [[ "$arg" == "@@" ]]; then
-            dry_run_args+=("$seed_file")
+            dry_run_args+=("$dry_run_input")
         else
             dry_run_args+=("$arg")
         fi
@@ -826,6 +837,10 @@ seed_file_dry_run_ok() {
         LD_LIBRARY_PATH="$ICC_RUNTIME_LIB_PATH" \
         timeout "${SEED_DRY_RUN_TIMEOUT:-5}" "$BINARY" "${dry_run_args[@]}" 2>&1
     ) || exit_code=$?
+
+    if [[ -n "$dry_run_dir" ]]; then
+        rm -rf -- "$dry_run_dir"
+    fi
 
     if [[ "$exit_code" -eq 124 || ( "$exit_code" -ge 128 && "$exit_code" -ne 255 ) ]] ||
         printf '%s\n' "$output" | grep -Eaiq 'ERROR: (AddressSanitizer|UndefinedBehaviorSanitizer|LeakSanitizer|MemorySanitizer|ThreadSanitizer)|SUMMARY: (AddressSanitizer|UndefinedBehaviorSanitizer|LeakSanitizer|MemorySanitizer|ThreadSanitizer)|runtime error:'; then

@@ -20,6 +20,18 @@ storage. Covers setup, fuzzing, coverage, merge, dedup, and cleanup.
 
 ## Workflow
 
+Use `docs/afl/fleet-operations.md` for the maintained refresh/build commands
+and manual assignment examples. Do not replace them with per-node deletion of
+`iccDEV`, `bin`, corpora, runs, or artifacts.
+
+Before changing a fleet, inventory the actual node, revision, target, command
+line, corpus, findings, and last-find age. Repository sharding and exchange
+helpers are optional mechanisms, not proof that a running fleet uses them.
+Preserve a productive manual allocation unless the measured overlap or startup
+cost justifies a deliberate reassignment.
+If a bounded LibFuzzer run does not reach `INITED`, merge that target before
+adding workers or shards; seed replay is then the measured bottleneck.
+
 ### 1. Setup Scratch Storage
 
 ```bash

@@ -14,6 +14,10 @@ paths named by the input.
 
 1. Record the nested iccDEV revision, fuzzer hash, loaded counter count, corpus
    file count, and largest input before comparing coverage.
+   Also inspect the live fleet. `icc_cfg_fuzzer` is excluded from continuous
+   schedules, so no active config process is expected unless a maintainer
+   deliberately assigned one; require a current bounded QA run instead of
+   assuming another campaign covers the JSON library.
 2. Inventory every public `CIccCfg*` class and JSON field. Compare that inventory
    with `cfl/icc_cfg_fuzzer.cpp`, `cfl/icc_cfg.dict`, the complete config, and
    `cfl/seeds-cfg/`. Upstream API drift is a coverage defect even when a long run

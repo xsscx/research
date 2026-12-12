@@ -197,11 +197,20 @@ objects; it does not execute the configured file transforms. In contrast,
 `icc_fromjson_fuzzer` remains continuous because its JSON describes an ICC
 profile and exercises profile import, validation, and save paths.
 
+A fleet review must therefore include a separate bounded config run; a healthy
+set of continuous profile, XML, or JSON-import campaigns does not cover the
+public `CIccCfg*` JSON library. Inventory live process command lines before
+using the optional shard helpers, because a documented shard layout does not
+mean a manually operated fleet has adopted it.
+
 For a plateau, record the fuzzer binary hash and counter count, merge the
 runtime corpus before comparing runs, and use source coverage for
-`IccCmmConfig.cpp` and `IccJsonUtil.cpp`. The aggregate `cov:` number also
-contains nlohmann/json template code and changes when the compiler or upstream
-checkout changes. Multi-worker coverage files require both module and process
+`IccCmmConfig.cpp` and `IccJsonUtil.cpp`. The aggregate `cov:` number contains
+nlohmann/json template code and changes when the compiler or upstream checkout
+changes. It also does not prove that mutation began: if the log never reaches
+`INITED`, seed replay consumed the bounded run. Merge that target before adding
+workers or assigning shards. Multi-worker coverage files require both module
+and process
 placeholders, for example
 `LLVM_PROFILE_FILE="$CFL_PROFRAW/icc_cfg_fuzzer_%m_%p.profraw"`; `%m` alone lets
 workers overwrite the same file.

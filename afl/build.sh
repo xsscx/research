@@ -448,7 +448,10 @@ if [[ "$REFRESH_ICCDEV" = "1" ]]; then
     if [[ -n "$ICCDEV_BRANCH" ]]; then
         echo "[*] Refreshing AFL iccDEV checkout from origin/$ICCDEV_BRANCH..."
         git -C "$ICCDEV_DIR" fetch origin "$ICCDEV_BRANCH"
-        git -C "$ICCDEV_DIR" checkout -B "$ICCDEV_BRANCH" FETCH_HEAD
+        # A prior --with-patches build intentionally leaves the isolated
+        # checkout modified. Refresh is an explicit reset contract, so force
+        # the selected branch before reapplying the tracked patch set.
+        git -C "$ICCDEV_DIR" checkout -f -B "$ICCDEV_BRANCH" FETCH_HEAD
         git -C "$ICCDEV_DIR" reset --hard FETCH_HEAD
     else
         echo "[*] Refreshing AFL iccDEV checkout from origin/master..."

@@ -650,7 +650,7 @@ cfl_tool_command() {
       printf 'iccProfilePlot %s list\n' "$artifact"
       ;;
     icc_proflib_fuzzer)
-      printf '.github/scripts/icc-hostile-input-runner.sh --input %s --workdir "$PWD" --detect-leaks 1 -- cfl/bin/icc_proflib_fuzzer -runs=1 @INPUT0@\n' "$artifact"
+      printf '.github/scripts/icc-hostile-input-runner.sh --input %s --workdir "$%s" --detect-leaks 1 -- cfl/bin/icc_proflib_fuzzer -runs=1 @INPUT0@\n' "$artifact" 'PWD'
       ;;
     icc_roundtrip_fuzzer)
       printf 'iccRoundTrip %s 1 0\n' "$artifact"

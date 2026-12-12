@@ -3,7 +3,7 @@
 
 set -euo pipefail
 
-AFL_COMMIT="441e2cdbd690c00174b1fa54d0b144bbc24a736c"
+AFL_COMMIT="e6ab74ad78837f553e25404a8f4bc0cc9bc33e16"
 AFL_REQUIRED_VERSION="5.04a"
 AFL_MAX_FILE_BYTES="${AFL_MAX_FILE_BYTES:-67108864}"
 AFL_REPOSITORY="https://github.com/AFLplusplus/AFLplusplus.git"

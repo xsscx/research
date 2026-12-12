@@ -25,7 +25,7 @@ grep -Fq 'mutations=1000' "$sanitizer" || \
 grep -Fq 'mutations" != "max"' "$sanitizer" || \
     fail "sanitizer QA does not validate the max sentinel"
 
-grep -Fq '441e2cdbd690c00174b1fa54d0b144bbc24a736c' \
+grep -Fq 'e6ab74ad78837f553e25404a8f4bc0cc9bc33e16' \
     "$repo_root/afl/build-afl-runtime.sh" || fail "AFL++ 5.04a pin is stale"
 grep -Fq "JOBS=\"\${JOBS:-32}\"" "$repo_root/afl/build-afl-runtime.sh" || \
     fail "AFL++ runtime builder does not default to -j32"
