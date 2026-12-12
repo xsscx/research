@@ -115,7 +115,7 @@ if(ENABLE_FUZZING AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   target_compile_options(icc_applynamedcmm_fuzzer PRIVATE ${FUZZER_COMPILE_FLAGS})
   target_link_options(icc_applynamedcmm_fuzzer PRIVATE ${FUZZER_LINK_FLAGS})
   target_include_directories(icc_applynamedcmm_fuzzer PRIVATE ${FUZZER_INCLUDES})
-  target_link_libraries(icc_applynamedcmm_fuzzer IccProfLib2)
+  target_link_libraries(icc_applynamedcmm_fuzzer IccConnect2-static IccProfLib2)
 
   set(TIFF_FUZZER_COMMON
     ${CMAKE_SOURCE_DIR}/../../Tools/CmdLine/IccApplyProfiles/TiffImg.cpp

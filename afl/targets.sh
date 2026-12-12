@@ -13,6 +13,7 @@ AFL_TARGETS=(
     benchapply
     applynamedcmm
     applynamedcmm-v5-brdf
+    applynamedcmm-named-spectral
     applynamedcmm-debugcalc
     applynamedcmm-cfg
     applynamedcmm-hybrid-chain
@@ -88,6 +89,7 @@ afl_print_targets() {
     echo "  benchapply       - iccBenchApply (BPC and luminance intent columns)"
     echo "  applynamedcmm    - iccApplyNamedCmm (fixed data, fuzz ICC profile)"
     echo "  applynamedcmm-v5-brdf - iccApplyNamedCmm (V5 BRDF-direct profile lane)"
+    echo "  applynamedcmm-named-spectral - iccApplyNamedCmm (named spectral over-black lane)"
     echo "  applynamedcmm-debugcalc - iccApplyNamedCmm (float/linear calculator trace lane)"
     echo "  applynamedcmm-cfg - iccApplyNamedCmm (-cfg JSON config lane)"
     echo "  applynamedcmm-hybrid-chain - iccApplyNamedCmm (fixed v5 profile, fuzz second profile)"
@@ -175,7 +177,8 @@ afl_target_is_qa_only() {
 
 afl_target_accepts_icc_mutator() {
     case "$1" in
-        benchapply|applynamedcmm|applynamedcmm-v5-brdf|applynamedcmm-debugcalc)
+        benchapply|applynamedcmm|applynamedcmm-v5-brdf|\
+        applynamedcmm-named-spectral|applynamedcmm-debugcalc)
             return 0
             ;;
         applynamedcmm-hybrid-chain|namedcmm-hybrid-chain|\
@@ -355,6 +358,7 @@ afl_configure_target() {
     local rgb_8_legacy_data="$REPO_ROOT/docs/Testing/test-data/rgb-8bit.txt"
     local rgb_16_data="$REPO_ROOT/docs/iccDEV/Tools/test-data/test-data-rgb-16bit.txt"
     local rgb_float_data="$REPO_ROOT/docs/iccDEV/Tools/test-data/test-data-rgb-float.txt"
+    local named_silver_data="$REPO_ROOT/iccDEV/Testing/Named/NamedColorSilverOnly.txt"
     local srgb_profile
     local fixed_tiff
     local fixed_observer
@@ -479,7 +483,8 @@ afl_configure_target() {
             SEED_DRY_RUN_REQUIRE_ZERO_TARGET=1
             TARGET_NOTE="BenchApply argv lane: fuzzes one profile with intent code 140 so the BPC tens column and luminance hundreds column are both exercised."
             ;;
-        applynamedcmm|applynamedcmm-v5-brdf|applynamedcmm-debugcalc|applynamedcmm-cfg|namedcmm-cfg)
+        applynamedcmm|applynamedcmm-v5-brdf|applynamedcmm-named-spectral|\
+        applynamedcmm-debugcalc|applynamedcmm-cfg|namedcmm-cfg)
             BINARY="$BIN_DIR/iccApplyNamedCmm"
             DICT="$REPO_ROOT/cfl/icc_profile_binary.dict"
             SEED_DIRS=(
@@ -499,6 +504,7 @@ afl_configure_target() {
                     "$rgb_data"
                     "$REPO_ROOT/docs/Testing/test-data/rgb-float.txt"
                     "$REPO_ROOT/fuzz/graphics/icc/sbo-CIccCalculatorFunc-Apply-IccMpeCalc_cpp-Line3873.icc"
+                    "$REPO_ROOT/iccDEV/Testing/Named/NamedColorV4.icc"
                 )
                 DICT="$REPO_ROOT/cfl/icc_cfg.dict"
                 SEED_MAX_BYTES=262144
@@ -517,6 +523,15 @@ afl_configure_target() {
                 )
                 REQUIRED_FILES=()
                 TARGET_NOTE="ApplyNamedCmm JSON config lane: fuzzes the first-class -cfg command-line mode."
+            elif [[ "$target" == applynamedcmm-named-spectral ]]; then
+                AFL_DIR="$AFL_BASE/afl-applynamedcmm-named-spectral"
+                SEED_FILES=("$REPO_ROOT/iccDEV/Testing/Named/NamedColor.icc")
+                SEED_DIRS=("$REPO_ROOT/iccDEV/Testing/Named")
+                SEED_LIMIT=64
+                SEED_DRY_RUN_TARGET=1
+                SEED_DRY_RUN_REQUIRE_ZERO_TARGET=1
+                REQUIRED_FILES=("$named_silver_data" "${SEED_FILES[@]}")
+                TARGET_NOTE="ApplyNamedCmm named-color lane: fixed Silver input and tetrahedral interpolation use packed selector 1000123 to exercise explicit V5 named spectral over-black application; exit-zero screening removes profiles without the requested color or member."
             elif [[ "$target" == applynamedcmm-v5-brdf ]]; then
                 AFL_DIR="$AFL_BASE/afl-applynamedcmm-v5-brdf"
                 SEED_FILES=("$REPO_ROOT/extended-test-profiles/tag-checks/dtob-brdf.icc")

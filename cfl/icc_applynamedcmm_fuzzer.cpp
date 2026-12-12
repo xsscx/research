@@ -43,7 +43,9 @@
     a bounded matrix derived from the public positional and JSON controls:
     transform types, rendering intents, interpolation, BPC, PCS luminance,
     D2Bx/B2Dx, v5 subprofiles, named-color overprint, environment variables,
-    input direction, encodings, pixel patterns, and a same-profile chain.
+    input direction, independent source/destination encodings, pixel patterns,
+    and a same-profile chain. Named-color inputs use a name read from the
+    profile so valid named transforms reach tint application.
 
     Independent PCC files, JSON parsing/export, legacy data parsing, and the
     calculator debugger require additional inputs or tool-owned I/O. Those are
@@ -62,6 +64,9 @@
 #include "IccConnect.h"
 #include "IccDefs.h"
 #include "IccProfile.h"
+#include "IccStructBasic.h"
+#include "IccTagBasic.h"
+#include "IccTagComposite.h"
 #include "IccUtil.h"
 #include "fuzz_utils.h"
 
@@ -116,6 +121,40 @@ private:
     char m_path[512];
 };
 
+static bool IsNamedTransform(icXformLutType transform) {
+    return transform == icXformLutNamedColor ||
+           transform == icXformLutNamedColorimetric ||
+           transform == icXformLutNamedSpectral ||
+           transform == icXformLutNamedDevice;
+}
+
+static std::string FirstNamedColorName(CIccProfile &profile) {
+    CIccTag *tag = profile.FindTag(icSigNamedColorTag);
+    if (!tag)
+        tag = profile.FindTag(icSigNamedColor2Tag);
+    if (!tag)
+        return std::string();
+
+    if (tag->GetType() == icSigNamedColor2Type) {
+        CIccTagNamedColor2 *named = static_cast<CIccTagNamedColor2 *>(tag);
+        std::string name;
+        if (named->GetSize() && named->GetColorName(name, 0) && !name.empty())
+            return name;
+    }
+    else if (tag->GetType() == icSigTagArrayType &&
+             tag->GetTagArrayType() == icSigNamedColorArray) {
+        CIccTagArray *array = static_cast<CIccTagArray *>(tag);
+        if (array->GetSize() > 1) {
+            IIccStruct *handler =
+                icGetTagStructHandlerOfType(array->GetIndex(1), icSigNamedColorStruct);
+            if (handler)
+                return static_cast<CIccStructNamedColor *>(handler)->getName();
+        }
+    }
+
+    return std::string();
+}
+
 static void AddQaEnvironment(CIccCfgProfile &cfg, bool pcc_environment) {
     icCmmEnvSigMap &env = pcc_environment ? cfg.m_pccEnvVars : cfg.m_iccEnvVars;
     env[icGetSigVal("bkgX")] = 0.0985f;
@@ -125,21 +164,22 @@ static void AddQaEnvironment(CIccCfgProfile &cfg, bool pcc_environment) {
 }
 
 static CIccCfgProfilePtr MakeConfig(const char *path, int lut_type,
-                                    icUInt32Number header_intent) {
+                                    int intent,
+                                    icNamedColorOverprintType overprint =
+                                        icNamedColorOverWhite) {
     CIccCfgProfilePtr cfg(new CIccCfgProfile());
     if (!cfg)
         return cfg;
 
     cfg->reset();
     cfg->m_iccFile = path;
-    cfg->m_intent = static_cast<int>((header_intent % 4 +
-                                      static_cast<icUInt32Number>(lut_type)) % 4);
+    cfg->m_intent = intent % 4;
     cfg->m_interpolation = (lut_type & 1) ? icInterpLinear : icInterpTetrahedral;
     cfg->m_useD2BxB2Dx = lut_type != 1;
     cfg->m_adjustPcsLuminance = (lut_type % 3) == 0;
     cfg->m_useBPC = lut_type == 4;
     cfg->m_useV5SubProfile = lut_type == 10;
-    cfg->m_useHToS = lut_type == 9;
+    cfg->m_useHToS = (lut_type & 1) == 0;
 
     if (lut_type == 1) {
         cfg->m_transform = icXformLutColor;
@@ -155,12 +195,9 @@ static CIccCfgProfilePtr MakeConfig(const char *path, int lut_type,
         cfg->m_transform = static_cast<icXformLutType>(lut_type);
     }
 
-    if (cfg->m_transform == icXformLutNamedColor ||
-        cfg->m_transform == icXformLutNamedColorimetric ||
-        cfg->m_transform == icXformLutNamedSpectral ||
-        cfg->m_transform == icXformLutNamedDevice) {
-        cfg->m_nOverprint = static_cast<icNamedColorOverprintType>(lut_type % 3);
-    }
+    if (IsNamedTransform(cfg->m_transform) ||
+        overprint != icNamedColorOverWhite)
+        cfg->m_nOverprint = overprint;
 
     if (lut_type == 0)
         AddQaEnvironment(*cfg, false);
@@ -190,19 +227,29 @@ static void FillPixel(icFloatNumber *pixel, int samples, int pattern) {
     }
 }
 
-static void ExerciseApply(CIccNamedColorCmm *cmm, bool b_input_profile) {
+static void ExerciseApply(CIccNamedColorCmm *cmm, bool b_input_profile,
+                          icXformLutType last_transform,
+                          const std::string &named_color) {
     if (!cmm)
         return;
 
     icColorSpaceSignature src_space = cmm->GetSourceSpace();
     icColorSpaceSignature dst_space = cmm->GetDestSpace();
-    bool clip = true;
+    bool source_space_remapped = false;
 
     if (b_input_profile && IsSpacePCS(src_space)) {
         if (src_space == icSigXYZPcsData)
             src_space = icSigDevXYZData;
         else if (src_space == icSigLabPcsData)
             src_space = icSigDevLabData;
+        source_space_remapped = true;
+    }
+
+    icColorSpaceSignature dst_encode_space = dst_space;
+    if (IsSpacePCS(dst_space) && last_transform != icXformLutPreview) {
+        icColorSpaceSignature last_xform_dst = cmm->GetLastXformDest();
+        if (last_xform_dst == icSigDevXYZData || last_xform_dst == icSigDevLabData)
+            dst_encode_space = last_xform_dst;
     }
 
     const int src_samples = icGetSpaceSamples(src_space);
@@ -218,19 +265,24 @@ static void ExerciseApply(CIccNamedColorCmm *cmm, bool b_input_profile) {
     char dst_name[256] = {};
 
     if (src_space == icSigNamedData) {
+        const char *name = named_color.empty() ? "FuzzTestColor" : named_color.c_str();
         switch (cmm->GetInterface()) {
         case icApplyNamed2Pixel:
-            if (!cmm->Apply(dst_pixel, "FuzzTestColor", 1.0f)) {
+            if (!cmm->Apply(dst_pixel, name, 1.0f)) {
                 for (int encoding = icEncodeValue; encoding <= icEncode16BitV2; encoding++) {
-                    CIccCmm::FromInternalEncoding(dst_space,
+                    bool dst_clip = dst_encode_space == dst_space ||
+                                    (encoding != icEncodeFloat &&
+                                     encoding != icEncodeUnitFloat &&
+                                     encoding != icEncodePercent);
+                    CIccCmm::FromInternalEncoding(dst_encode_space,
                                                   static_cast<icFloatColorEncoding>(encoding),
                                                   encoded_pixel, dst_pixel,
-                                                  encoding != icEncodeFloat);
+                                                  dst_clip && encoding != icEncodeFloat);
                 }
             }
             break;
         case icApplyNamed2Named:
-            cmm->Apply(dst_name, "FuzzTestColor", 1.0f);
+            cmm->Apply(dst_name, name, 1.0f);
             break;
         default:
             break;
@@ -242,20 +294,30 @@ static void ExerciseApply(CIccNamedColorCmm *cmm, bool b_input_profile) {
         FillPixel(pixel, src_samples, pattern);
         for (int encoding = icEncodeValue; encoding <= icEncode16BitV2; encoding++) {
             icFloatColorEncoding src_encoding = static_cast<icFloatColorEncoding>(encoding);
-            clip = true;
-            if (b_input_profile &&
+            bool src_clip = true;
+            if (source_space_remapped &&
                 (src_encoding == icEncodeFloat || src_encoding == icEncodeUnitFloat ||
                  src_encoding == icEncodePercent)) {
-                clip = false;
+                src_clip = false;
             }
-            if (CIccCmm::ToInternalEncoding(src_space, src_encoding, src_pixel, pixel, clip))
+            if (CIccCmm::ToInternalEncoding(src_space, src_encoding, src_pixel, pixel,
+                                            src_clip))
                 continue;
 
             switch (cmm->GetInterface()) {
             case icApplyPixel2Pixel:
                 if (!cmm->Apply(dst_pixel, src_pixel)) {
-                    CIccCmm::FromInternalEncoding(dst_space, src_encoding,
-                                                  encoded_pixel, dst_pixel);
+                    for (int dst_encoding = icEncodeValue;
+                         dst_encoding <= icEncode16BitV2; dst_encoding++) {
+                        bool dst_clip = dst_encode_space == dst_space ||
+                                        (dst_encoding != icEncodeFloat &&
+                                         dst_encoding != icEncodeUnitFloat &&
+                                         dst_encoding != icEncodePercent);
+                        CIccCmm::FromInternalEncoding(
+                            dst_encode_space,
+                            static_cast<icFloatColorEncoding>(dst_encoding),
+                            encoded_pixel, dst_pixel, dst_clip);
+                    }
                 }
                 break;
             case icApplyPixel2Named:
@@ -272,7 +334,8 @@ static void ExerciseConfig(const char *path, const CIccCfgProfilePtr &cfg,
                            icColorSpaceSignature src_space,
                            icColorSpaceSignature profile_color_space,
                            icProfileClassSignature device_class,
-                           bool add_second_stage) {
+                           bool add_second_stage,
+                           const std::string &named_color) {
     if (!cfg)
         return;
 
@@ -292,8 +355,11 @@ static void ExerciseConfig(const char *path, const CIccCfgProfilePtr &cfg,
     std::string error;
     std::unique_ptr<CIccConnectCmm> connection(
         CIccConnectCmm::CreateNamed(sequence, src_space, b_input_profile, &error));
-    if (connection)
-        ExerciseApply(connection->GetNamedCmm(), b_input_profile);
+    if (connection) {
+        icXformLutType last_transform = sequence.m_profiles.back()->m_transform;
+        ExerciseApply(connection->GetNamedCmm(), b_input_profile, last_transform,
+                      named_color);
+    }
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
@@ -312,25 +378,63 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     const icColorSpaceSignature pcs = profile->m_Header.pcs;
     const icProfileClassSignature device_class = profile->m_Header.deviceClass;
     const icUInt32Number header_intent = profile->m_Header.renderingIntent;
+    const std::string named_color = FirstNamedColorName(*profile);
     profile.reset();
 
-    if (icGetSpaceSamples(color_space) == 0 && color_space != icSigNamedData)
+    if (icGetSpaceSamples(color_space) == 0 && color_space != icSigNamedData &&
+        device_class != icSigNamedColorClass)
         return 0;
 
     for (int lut_type = icXformLutMinimum; lut_type <= icXformLutMaximum; lut_type++) {
-        CIccCfgProfilePtr cfg = MakeConfig(profile_file.Path(), lut_type, header_intent);
-        icColorSpaceSignature src_space = color_space;
-        if (lut_type >= icXformLutNamedColorimetric)
-            src_space = icSigNamedData;
-        else if ((lut_type == icXformLutColorimetric || lut_type == icXformLutSpectral) &&
-                 IsSpacePCS(pcs))
-            src_space = pcs;
-        ExerciseConfig(profile_file.Path(), cfg, src_space, color_space,
-                       device_class, false);
+        icXformLutType transform = static_cast<icXformLutType>(lut_type);
+        const bool named_profile = device_class == icSigNamedColorClass;
+        const bool named_transform = lut_type >= icXformLutNamedColorimetric;
+        const bool decoded_color_transform =
+            lut_type == icXformLutColor || lut_type == icXformLutNamedColor ||
+            lut_type == icXformLutBPC;
+        const int overprint_count =
+            named_profile && (named_transform || decoded_color_transform) ? 3 : 1;
+        const int intent_count = lut_type == icXformLutColor ? 4 : 1;
+
+        for (int overprint = 0; overprint < overprint_count; overprint++) {
+            for (int intent_index = 0; intent_index < intent_count; intent_index++) {
+                int intent = intent_count == 4
+                                 ? intent_index
+                                 : static_cast<int>((header_intent + lut_type) % 4);
+                CIccCfgProfilePtr cfg = MakeConfig(
+                    profile_file.Path(), lut_type, intent,
+                    static_cast<icNamedColorOverprintType>(overprint));
+                icColorSpaceSignature src_space = color_space;
+                if (named_profile || (cfg && IsNamedTransform(cfg->m_transform)))
+                    src_space = icSigNamedData;
+                else if ((transform == icXformLutColorimetric ||
+                          transform == icXformLutSpectral) && IsSpacePCS(pcs))
+                    src_space = pcs;
+                ExerciseConfig(profile_file.Path(), cfg, src_space, color_space,
+                               device_class, false, named_color);
+            }
+        }
     }
 
-    CIccCfgProfilePtr chain_cfg = MakeConfig(profile_file.Path(), 0, header_intent);
-    ExerciseConfig(profile_file.Path(), chain_cfg, color_space, color_space,
-                   device_class, true);
+    if (device_class == icSigNamedColorClass) {
+        for (int overprint = icNamedColorOverWhite;
+             overprint <= icNamedColorOverGray; overprint++) {
+            CIccCfgProfilePtr cfg = MakeConfig(
+                profile_file.Path(), 0, static_cast<int>(header_intent % 4),
+                static_cast<icNamedColorOverprintType>(overprint));
+            if (cfg)
+                cfg->m_transform = icXformLutNamedColor;
+            ExerciseConfig(profile_file.Path(), cfg, icSigNamedData, color_space,
+                           device_class, false, named_color);
+        }
+    }
+
+    CIccCfgProfilePtr chain_cfg =
+        MakeConfig(profile_file.Path(), 0, static_cast<int>(header_intent % 4));
+    icColorSpaceSignature chain_src = device_class == icSigNamedColorClass
+                                          ? icSigNamedData
+                                          : color_space;
+    ExerciseConfig(profile_file.Path(), chain_cfg, chain_src, color_space,
+                   device_class, true, named_color);
     return 0;
 }
