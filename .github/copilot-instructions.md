@@ -254,7 +254,6 @@ never shell heredocs. See `AGENTS.md` for TUI encoding defect details.
 - `.github/skills/*/SKILL.md` -- on-demand task workflows
 - `.github/prompts/` -- prompt templates
 - `.github/agents/` -- custom agents
-- `.github/hooks/` -- session hooks (2 hook configs)
 - `AGENTS.md` -- agent instructions; nearest file in the directory tree takes
   precedence for AI agents
 
@@ -291,13 +290,6 @@ Invoke with `@agent-name` or `--agent=agent-name` from the CLI:
 | `@pr-readiness` | Read-only upstream PR authorization and readiness audit | GitHub Copilot CLI selected/default model |
 | `@iccdev-maintainer` | Current PAWG, MCP, REST, container, and maintainer QA validation | GitHub Copilot CLI selected/default model |
 
-## Hooks
-
-| Hook | Event | Purpose |
-|------|-------|---------|
-| `protect-upstream` | preToolUse | Deny writes to `iccDEV/` (upstream read-only) |
-| `session-lifecycle` | sessionStart, notification | OTel init, shell completion logging |
-
 ## Programmatic Scripts
 
 ```bash
@@ -324,15 +316,3 @@ For PR/CI status reports, the GitHub `Pre-flight checks` job and
 `ci-risk-analysis` workflow are required success gates. Do not report a PR as
 green or successful while either is failing, skipped unexpectedly, or still
 pending, even if all build/test jobs pass.
-
-## OpenTelemetry Monitoring
-
-OTel is OFF by default (zero overhead). Activate with:
-
-```bash
-source .github/scripts/otel-setup.sh   # file exporter to ~/.copilot/otel/
-```
-
-Traces capture spans (invoke_agent, chat, execute_tool), token usage, and tool
-call durations. Full content capture is enabled for research/debugging.
-Review traces: `cat ~/.copilot/otel/traces-$(date +%Y-%m-%d).jsonl | jq .`
