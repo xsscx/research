@@ -8,7 +8,7 @@
 #   - iccApplySearch
 #   - iccApplyProfiles
 #
-# Environment variables (set by CI workflow):
+# Required environment variables:
 #   ICCDEV_TOOLS_DIR   - path to Build/Tools/ (contains tool subdirs)
 #   ICCDEV_TESTING_DIR - path to Testing/ (contains generated profiles)
 #   LD_LIBRARY_PATH    - must include IccProfLib + IccXML shared libs

@@ -47,9 +47,9 @@ has_changes() {
 }
 
 # ---------------------------------------------------
-# GATE 0: GitHub/workflow/hook preflight
+# GATE 0: GitHub config and hook preflight
 # ---------------------------------------------------
-echo -e "${BOLD}[GATE 0] GitHub/workflow preflight${NC}"
+echo -e "${BOLD}[GATE 0] GitHub config preflight${NC}"
 
 if has_changes "\.github/\|\.githooks/"; then
   if .github/scripts/preflight-safety-checks.sh; then

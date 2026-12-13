@@ -46,10 +46,10 @@ reuse, and no unreviewed force push.
 Set variables first:
 
 ```bash
-repo=/home/h02332/work/copilot/iccdev-linear-stack
+repo="$HOME/work/copilot/iccdev-linear-stack"
 remote=git@github.com:InternationalColorConsortium/iccDEV.git
 target=pip-install-iccdev
-extra_commit=7fb0b2087e66946173cd49ad3289d435ba13a8e1
+extra_commit=${EXTRA_COMMIT:-}
 build_dir=/tmp/iccdev-linear-stack-build
 ```
 
@@ -86,9 +86,10 @@ git add <resolved-files>
 git -c core.editor=true rebase --continue
 ```
 
-### 3. Stack the extra commit
+### 3. Optionally stack an extra commit
 
-Fetch the source branch if the commit is not local:
+When the user requests an additional commit, set `EXTRA_COMMIT` to its SHA
+and fetch its source branch if it is not local:
 
 ```bash
 git fetch origin add-icc-connect
@@ -169,6 +170,6 @@ the branch.
 ## References
 
 - `.github/prompts/iccdev-linear-stack-rebase.prompt.md` -- one-shot agent prompt
-- `.github/skills/upstream-pr-readiness/SKILL.md` -- authorization and pre-PR gate
+- `.github/skills/upstream-pr-readiness/SKILL.md` -- PR authorization notes
 - `.github/skills/upstream-sync/SKILL.md` -- CFL patch reconciliation workflow
 - `.github/skills/version-bump/SKILL.md` -- upstream version sync workflow

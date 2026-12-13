@@ -24,6 +24,8 @@ This repository is code-only. Do not add or run tests, CTest, negative checks,
 synthetic fixtures, or test-only harnesses here; change the real library,
 harness, launcher, or configuration. Keep docs short, leave out volatile counts
 and pins, and prefer deleting a stale note to adding a new one.
+GitHub Actions workflows have been removed from this repository; use local
+builds and scripts. Upstream iccDEV workflows are separate.
 
 ## Layout
 
@@ -77,8 +79,6 @@ Windows notes: `docs/iccDEV/shell-helpers/windows.md`.
   can emit smart quotes and dashes.
 - Commits: short imperative subject with a scope such as `fix:`, `docs:`,
   `ci:`, `cfl:`, `afl:`, `call-graph:`, `analysis:`, or `coverage:`.
-- Workflow notes load from
-  `.github/instructions/workflow-governance.instructions.md`.
 - On a repeated correction or wrap-up, make the smallest change that fixes the
   named failure, report the commit, and stop.
 
@@ -88,7 +88,8 @@ Windows notes: `docs/iccDEV/shell-helpers/windows.md`.
   imply it.
 - Rebase onto current `master` with linear history and push with an exact
   `--force-with-lease`.
-- New iccDEV CTests should raise measured coverage in `ci-code-coverage.yml`.
+- New upstream iccDEV CTests should raise measured coverage in that
+  repository's `.github/workflows/ci-code-coverage.yml`.
 - An iccDEV PR is green when its `Pre-flight checks` job and `ci-risk-analysis`
   workflow pass along with the build and test jobs.
 - Optional checklist: the `upstream-pr-readiness` skill.

@@ -187,20 +187,6 @@ exploit-research:
   # Identify code execution vectors
   code-execution: true
 
-# CI/CD integration
-ci-integration:
-  # Fail build on high severity issues
-  fail-on-severity: high
-
-  # Generate detailed reports
-  detailed-reports: true
-
-  # Upload results to GitHub Security
-  upload-to-github: true
-
-  # Compare with baseline
-  baseline-comparison: true
-
 # Metadata
 metadata:
   project-name: "iccLibFuzzer"

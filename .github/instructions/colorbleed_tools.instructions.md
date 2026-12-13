@@ -33,7 +33,7 @@ cd colorbleed_tools && make setup && make
   suites; do not run it under the current code-only direction
 - The TIFF QA fixture is
   `colorbleed_tools/test-data/1x1-rgb8--sRGB_v4_ICC_preference.tiff`. Keep it
-  with the owning component so fresh CI checkouts can run byte-exact extraction
+  with the owning component so fresh clones can run byte-exact extraction
   testing without depending on the ignored, nested `fuzz/` checkout.
 - Binaries: `colorbleed_tools/iccToXml_unsafe`,
   `colorbleed_tools/iccFromXml_unsafe`, `colorbleed_tools/iccToJson_unsafe`,

@@ -340,7 +340,6 @@ found, and exit 7 means the artifact could not be atomically published.
 
 ## Use Cases
 - Fuzzing
-- [Latest Binary](https://github.com/xsscx/research/actions/workflows/colorbleed-tools-build.yml)
 
 ## Workflow
 
@@ -495,10 +494,6 @@ cd ../../ && make distclean && make setup && make -j32 all
 ...
 [OK] All unsafe tools built
 ```
-
-## CI Workflow
-
-https://github.com/xsscx/research/blob/main/.github/workflows/colorbleed-tools-build.yml
 
 ## References
 - https://srd.cx/cve-2022-26730/

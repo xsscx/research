@@ -444,12 +444,6 @@ else
   echo ""
 fi
 
-if [ -f .github/scripts/audit-workflow-permissions.py ]; then
-  run_check "workflow permission audit" python3 .github/scripts/audit-workflow-permissions.py
-else
-  skip_or_fail "audit-workflow-permissions.py"
-fi
-
 echo "=== Pre-flight summary ==="
 echo "failures: $failures"
 echo "skips: $skips"

@@ -102,9 +102,6 @@ These tools are **intentionally unsafe** for security research. Findings should 
 ./run-codeql-analysis.sh
 ```
 
-### CI/CD Integration
-See `.github/workflows/` for automated CodeQL scanning workflows.
-
 ## References
 
 - **Main CodeQL Config:** `../codeql-config.yml`

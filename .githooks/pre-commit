@@ -5,7 +5,7 @@
 #                 All rights reserved.
 #                 https://color.org
 #
-# Intent: Optional local pre-commit security and workflow sanity gate.
+# Intent: Optional local pre-commit security and repository-config gate.
 #
 ###############################################################
 set -euo pipefail
@@ -18,7 +18,7 @@ if git diff --cached --quiet -- .github .githooks; then
 fi
 
 echo "research pre-commit security gate"
-echo "Changed CI, hook, or container files detected; running preflight checks."
+echo "Changed GitHub config, hook, or container files detected; running preflight checks."
 
 if PREFLIGHT_BASE_REF=HEAD .github/scripts/preflight-safety-checks.sh --require-tools; then
   exit 0

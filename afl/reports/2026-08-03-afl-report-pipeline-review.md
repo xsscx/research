@@ -1,5 +1,9 @@
 # AFL report pipeline review - 2026-08-03
 
+Historical record: the research repository's GitHub Actions workflows were
+removed in December 2026. Workflow references below describe the state at the
+time of this review.
+
 ## Scope
 
 Reviewed tracked AFL orchestration scripts, the GitHub AFL regression workflow,
