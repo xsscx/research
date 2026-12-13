@@ -162,8 +162,15 @@ After branch switches or upstream syncs, delete `Build/CMakeCache.txt` and
 - Historical branch: `ci-qa-fix-regression-800ac41-tiff-read`.
 - Local worktree: `~/bisect/iccDEV-ci-qa-fix-regression-800ac41-tiff-read`.
 - Report: `~/bisect/iccdev-icctiffdump-nested-profile-bisect-pickaxe-report-20260817.txt`.
-- Regression gate: run the upstream checkout's
-  `.github/scripts/iccdev-tiffdump-output-hardening-tests.sh`.
+- Regression gate: `.github/scripts/iccdev-tiffdump-output-hardening-tests.sh`
+  was removed from upstream by `39067692` (#3139) and is absent from `master`.
+  Run the TIFF and console-sanitizer CTests in the upstream build tree:
+  `ctest --test-dir iccDEV/Build -R 'iccdev\.(tiff-|console-sanitize-codepoint|issue-2379-tiff)' --output-on-failure`.
+  None of them asserts that `iccTiffDump` preserves embedded profile bytes, so
+  also replay the preserved TIFF with an exact `iccTiffDump <input.tif>
+  <output.icc>` command and compare the bytes with `cmp`. Recover the last
+  script revision with
+  `git show 39067692^:.github/scripts/iccdev-tiffdump-output-hardening-tests.sh`.
 - Extraction is forensic: preserve TIFF ICC bytes before parser validation.
 
 ## Coding Conventions

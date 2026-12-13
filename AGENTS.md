@@ -89,8 +89,15 @@ The historical branch is `ci-qa-fix-regression-800ac41-tiff-read` and its local
 worktree is `~/bisect/iccDEV-ci-qa-fix-regression-800ac41-tiff-read`. The
 supporting pickaxe report is
 `~/bisect/iccdev-icctiffdump-nested-profile-bisect-pickaxe-report-20260817.txt`.
-Run the upstream checkout's
-`.github/scripts/iccdev-tiffdump-output-hardening-tests.sh` for regression work.
+The upstream script `.github/scripts/iccdev-tiffdump-output-hardening-tests.sh`
+was removed by `39067692` (#3139) and is absent from `master`; recover its last
+revision with
+`git show 39067692^:.github/scripts/iccdev-tiffdump-output-hardening-tests.sh`.
+For regression work run
+`ctest --test-dir iccDEV/Build -R 'iccdev\.(tiff-|console-sanitize-codepoint|issue-2379-tiff)' --output-on-failure`
+and also replay the preserved TIFF with an exact `iccTiffDump <input.tif>
+<output.icc>` command, comparing the bytes with `cmp`; no CTest asserts embedded
+profile preservation.
 
 ## Coding Style
 4-space indent in C++ and Python. Tabs only in Makefiles. `snake_case` for
