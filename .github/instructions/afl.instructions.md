@@ -82,9 +82,9 @@ do not combine sanitizer modes in one binary. MSan builds pin and compile an
 instrumented static libc++ because linking the tools to the system's
 uninstrumented libstdc++ produces invalid shadow-state reports.
 
-The runtime builder pins AFL++ 5.04a development commit
-`e6ab74ad78837f553e25404a8f4bc0cc9bc33e16`, selects the `llvm-config` matching
-the system Clang major, and uses `-j32`. Its compiled large-input safety bound
+The runtime builder installs the AFL++ revision set by `AFL_COMMIT` in
+`afl/build-afl-runtime.sh`, selects the `llvm-config` matching the system Clang
+major, and uses `-j32`. Its compiled large-input safety bound
 defaults to 64 MiB and can be raised with `AFL_MAX_FILE_BYTES`; image seed
 discovery has no repository byte cap. The
 `applyprofiles-hybrid-embedded` lane requires that runtime, uses the complete

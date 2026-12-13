@@ -278,11 +278,9 @@ An explicit `AFL_TIMEOUT` or `--timeout` still takes precedence.
 Use LibTIFF tools such as `tiffinfo` for local TIFF structure checks. On
 Ubuntu, install them with `sudo apt-get install libtiff-tools`.
 
-This lane does not set a seed or generated-input byte cap. The pinned AFL++
-runtime is 5.04a development commit
-`e6ab74ad78837f553e25404a8f4bc0cc9bc33e16`,
-built with `-j32` and a configurable 64 MiB default `MAX_FILE` safety bound by
-`afl/build-afl-runtime.sh`. Image seed discovery is uncapped; set
+This lane does not set a seed or generated-input byte cap. The AFL++ runtime
+is the revision set by `AFL_COMMIT` in `afl/build-afl-runtime.sh`, built with
+`-j32` and a configurable 64 MiB default `MAX_FILE` safety bound. Image seed discovery is uncapped; set
 `AFL_MAX_FILE_BYTES` when building for inputs above the default. `start.sh`
 checks explicit mutation lengths against the runtime before launching.
 The builder preserves local `include/config.h` changes across the checkout,

@@ -87,10 +87,9 @@ python3 xnuimagetools/contrib/scripts/extract-icc-seeds.py \
 Targets: ICC profiles -> profile/dump/deep_dump/toxml fuzzers; TIFF files -> tiffdump/specsep fuzzers.
 For AFL `jpegdump` and `jpegdump-inject`, seed only `.jpg`/`.jpeg` files with
 embedded ICC profiles from `fuzz/graphics/jpg`; do not use raw `.icc` seeds.
-Before optimizing AFL lanes, run `./afl/build-afl-runtime.sh`; it pins AFL++
-5.04a development commit `e6ab74ad78837f553e25404a8f4bc0cc9bc33e16`,
-`-j32`, and configurable large-input support with a 64 MiB default safety
-bound.
+Before optimizing AFL lanes, run `./afl/build-afl-runtime.sh`; it installs the
+AFL++ revision set by its `AFL_COMMIT`, builds with `-j32`, and configures
+large-input support with a 64 MiB default safety bound.
 Keep `applyprofiles-hybrid-embedded` on its complete generated TIFF and validate
 all target assets with `.github/scripts/validate-afl-target-configs.sh --local`.
 For raw ICC AFL lanes, evaluate the checked-in custom mutator with matched A/B

@@ -33,15 +33,9 @@ NEVER pipe macOS tools through `| head`. They crash with SIGABRT (exit 134).
 Use `dlsym(RTLD_DEFAULT, "__llvm_profile_write_file")` -- NOT `__attribute__((weak)) extern`.
 Weak extern breaks iOS Simulator linker without `-fprofile-instr-generate`.
 
-### Action Pinning
-All actions must be SHA-pinned (node24-compatible):
-- checkout: `08c6903cd8c0fde910a37f88322edcfb5dd907a8` (v5.0.0, node24)
-- upload-artifact: `b7c566a772e6b6bfb58ed0dc250532a479d7789f` (v6.0.0, node24)
-- cache: `a7833574556fa59680c1b7cb190c1735db73ebf0` (v5.0.0, node24)
-- download-artifact: `37930b1c2abaa49bbe596cd826c3c89aef350131` (v7.0.0, node24)
-
-**Node.js 20 deprecation**: GitHub Actions forces Node.js 24 starting June 2, 2026.
-Actions pinned to older SHAs (node20) will emit deprecation warnings then fail.
+### Action Runtime
+Use action releases that run on Node.js 24 (checkout v5+, upload-artifact v6+,
+cache v5+, download-artifact v7+); Node.js 20 actions no longer run.
 
 ### VideoToolbox ASAN
 VT fuzzer runs 10-50x slower under ASAN. Never call `malloc_zone_print()` in hot loops.

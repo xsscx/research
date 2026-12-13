@@ -165,12 +165,11 @@ AFL_BASE=$PWD/afl/cmplog ./afl/start.sh fromcube --fresh --reseed --cmplog-binar
 ```
 
 `build.sh` uses the system `clang`/`clang++` and compatible AFL++ wrappers.
-`build-afl-runtime.sh` checks out AFL++ 5.04a development commit
-`e6ab74ad78837f553e25404a8f4bc0cc9bc33e16`, configures a 64 MiB default
-large-input safety bound, and installs the matching runtime and compiler
-wrappers. Set `AFL_MAX_FILE_BYTES` when still larger images are required;
+`build-afl-runtime.sh` checks out the AFL++ revision set by its `AFL_COMMIT`,
+configures a 64 MiB default large-input safety bound, and installs the matching
+runtime and compiler wrappers. Set `AFL_MAX_FILE_BYTES` when still larger images are required;
 image seed discovery itself has no repository byte cap.
-Local `include/config.h` changes are replayed onto the pinned revision before
+Local `include/config.h` changes are replayed onto that revision before
 building; `AFL_MAX_FILE_BYTES` still controls `MAX_FILE`. `start.sh` prints the
 resolved runtime path and version. It uses `afl-fuzz` from `PATH` unless
 `AFL_FUZZ_BIN` explicitly selects another installation. Restart existing
