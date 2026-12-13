@@ -1,7 +1,9 @@
 # Documentation Start Here
 
 Use this file when you know the task and need the shortest path to the right
-material. Keep volatile counts, one-off results, and raw logs out of hub docs.
+material. Keep volatile counts, pins, one-off results, and raw logs out of hub
+docs. Everything here records observations from prior work: a reference for
+working inside a safe channel, not a rigid line (see `../AGENTS.md`).
 
 ## Common Tasks
 
@@ -19,8 +21,8 @@ material. Keep volatile counts, one-off results, and raw logs out of hub docs.
 | Investigate a bug or security issue | `pocs/`, `analysis/`, `cve/iccDEV-CVE-Report.md` |
 | File an upstream issue | `../.github/prompts/upstream-issue-filing.prompt.md` |
 | Reproduce or bisect an iccDEV bug | `../.github/prompts/iccdev-bisect-reproduction.prompt.md` |
-| Verify upstream PR authorization and readiness | `governance/UPSTREAM_PR_READINESS.md`, `../.github/prompts/upstream-pr-readiness.prompt.md` |
-| Study prior upstream PR preparedness failures | `governance/incidents/` |
+| Prepare an upstream PR | `governance/UPSTREAM_PR_READINESS.md`, `../.github/skills/upstream-pr-readiness/SKILL.md` |
+| Study prior upstream PR history | `governance/incidents/` |
 | Run or review tests | `Testing/README.md` |
 | Apply the code-first fuzzing and artifact-validation policy | `Testing/README.md#fuzzing-development-policy` |
 | Study ICC binary structure | `icc-format/ICC-Binary-Format-Reference.md` |
@@ -48,8 +50,8 @@ material. Keep volatile counts, one-off results, and raw logs out of hub docs.
 ## Notes
 
 - Prefer authored entry docs over raw logs and saved results.
-- Upstream PR creation requires explicit authorization and a passing readiness
-  gate; branch push or CI requests do not imply permission to publish a PR.
+- Open upstream PRs only on the user's explicit request; a branch push or CI
+  request is not that request.
 - Treat `Testing/results/`, coverage output, and fuzzer runtime directories as
   evidence, not onboarding material.
 - When exact inventory matters, inspect the filesystem or source scripts in the

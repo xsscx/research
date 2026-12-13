@@ -55,7 +55,6 @@ and iccDEV onboarding audit (June 2026, `ci-governance-audit` branch).
 
 ## See Also
 
-- [`workflow-governance.instructions.md`](../.github/instructions/workflow-governance.instructions.md) -- Developer rules (auto-loaded)
-- [`workflow-governance.prompt.md`](../.github/prompts/workflow-governance.prompt.md) -- AI audit prompt
-- `ci-pr-action.yml` -- Reference compliant workflow (bash)
-- `ci-pr-win.yml` -- Reference compliant workflow (PowerShell)
+- [`workflow-governance.instructions.md`](../.github/instructions/workflow-governance.instructions.md) -- Workflow notes (auto-loaded)
+- iccDEV `ci-pr-action.yml` -- Example workflow (bash)
+- iccDEV `ci-pr-win.yml` -- Example workflow (PowerShell)
