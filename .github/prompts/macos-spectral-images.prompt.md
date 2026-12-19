@@ -81,9 +81,9 @@ Verify: all show `samplesPerPixel: 1`, consistent dimensions per set.
 WSL-2 agent will:
 1. Pull the macOS-generated TIFFs
 2. Copy to `iccDEV/Testing/Fuzzing/seeds/tiff/spectral/`
-3. Run `test-specseptotiff.sh` with the new images
+3. Inspect a sample with the unpatched `iccDEV/Build/Tools/IccTiffDump/iccTiffDump` executable
 4. Seed CFL `corpus-icc_specsep_fuzzer/` and `corpus-icc_tiffdump_fuzzer/`
-5. Run `test-iccdev-tools-comprehensive.sh` on merged outputs
+5. Inspect any finding with the unpatched `iccDEV/Build/Tools/` executable and record the literal command and raw diagnostic
 
 ## Why macOS Images Add Value
 

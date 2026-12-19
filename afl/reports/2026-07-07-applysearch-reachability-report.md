@@ -59,19 +59,7 @@ snapshot used for this report:
 - Edge coverage: 9.66% (14,663 / 151,738)
 - Stability: 100.00%
 - Crashes: 0
-- Hangs: 133 in AFL stats, but triage found no replayable hangs in the canonical crash/hang locations
-
-`afl/triage.sh applysearch` output:
-
-```text
---- Crashes ---
-  No crashes found
-
---- Hangs ---
-  No hangs found
-
-[OK] Triage complete
-```
+- Hangs: 133 in AFL stats; these require direct upstream CLI confirmation.
 
 ## Reachability Output
 
@@ -161,27 +149,6 @@ diversity:
   and alternate precision forms
 - a separate rerun of the `applysearch-weight-*` lanes after the main report,
   because those lanes target the fixed-weight PCC attachment paths directly
-
-## Report UI
-
-The generated report is available through the existing AFL dashboard launcher:
-
-```bash
-./afl/report-ui.sh afl/reports/generated/afl-report-applysearch-reachability-20260707T125542Z
-```
-
-Default launcher behavior also works because `afl/reports/generated/latest`
-points to this report:
-
-```bash
-./afl/report-ui.sh
-```
-
-The URL printed by the launcher will be:
-
-```text
-http://127.0.0.1:8765/dashboard/report-viewer/?report=reports/generated/afl-report-applysearch-reachability-20260707T125542Z
-```
 
 ## Artifact Index
 

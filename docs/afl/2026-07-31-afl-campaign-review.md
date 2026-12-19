@@ -16,8 +16,7 @@ No active `afl-fuzz` processes were reported.
 
 ```sh
 ./afl/start.sh --list
-./afl/triage.sh applyprofiles-hybrid-embedded --jobs 2
-./afl/triage.sh fromxml-noid --jobs 2
+# Retired helper runs omitted; those summaries are not CLI reproductions.
 AFL_REPORT_ROOT=/tmp/afl-report-20260731-3765969 ./afl/report.sh all --stats-only --target-jobs 2 --jobs 2
 jq ... /tmp/afl-report-20260731-3765969/status.json
 ```

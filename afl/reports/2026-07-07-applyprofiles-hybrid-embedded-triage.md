@@ -55,7 +55,7 @@ crashes.2026-07-05-09:50:14/
 crashes.2026-07-05-19:57:18/
 ```
 
-The previous `triage.sh`, `map.sh --crashes`, and `status.sh --detail` only
+The previous finding helper, `map.sh --crashes`, and `status.sh --detail` only
 looked at the live `crashes/` and `hangs/` directories. This caused default
 triage to report:
 
@@ -66,7 +66,8 @@ triage to report:
 
 Changes made:
 
-- `triage.sh`: include `crashes.*` and `hangs.*` directories.
+- The finding helper was extended to include `crashes.*` and `hangs.*`
+  directories; it has since been removed.
 - `map.sh`: map `crashes.*` and `hangs.*` when `--crashes` or `--hangs` is used.
 - `status.sh`: count and display archived finding files in status/detail output.
 
@@ -84,7 +85,8 @@ reported:
 Findings: crashes=3 hangs=0 crash_files=3 hang_files=0
 ```
 
-`./triage.sh applyprofiles-hybrid-embedded` reported:
+The retired helper reported the following historical summary. The direct
+upstream command below is the reproduction evidence:
 
 ```text
 crashes summary: 3 total, 1 actionable, 0 clean, 2 soft-fail, 1 sanitizer, 0 signal, 0 timeout

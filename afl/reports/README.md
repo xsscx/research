@@ -11,16 +11,13 @@ Fleet reviews:
 Use the checked-in workflow:
 
 ```bash
-source ~/work/copilot/tools/env.sh
 ./afl/build.sh --static
 AFL_RUN_TIME=300 ./afl/start.sh dump
 ./afl/status.sh dump --detail
 ./afl/map.sh dump --queue --out /path/to/showmap.txt
-./afl/triage.sh dump
 ./afl/minimize.sh dump --queue
 ./afl/coverage.sh dump --jobs 2
 ./afl/report.sh all --jobs 4 --target-jobs 8 --target-timeout 3600
-./afl/report-ui.sh
 ```
 
 Report files should cite exact command outputs, artifact paths, and whether
@@ -34,8 +31,9 @@ Every generated `afl/report.sh` root contains:
 - `index.md` with the same summary plus per-target links
 
 Use `--target-timeout` or `AFL_REPORT_TARGET_TIMEOUT` for all-target coverage
-reports. A timed-out target is recorded in its coverage log and the report
-continues with the remaining targets.
+reports. A timed-out target is recorded as failed in `targets.tsv`, with the
+diagnostic in its coverage log. The report continues with remaining targets
+and exits nonzero after writing its index.
 
 Expect `./afl/report.sh all` to take hours when many targets have live AFL
 output. The script writes per-target rows as jobs finish, then emits
@@ -46,19 +44,8 @@ Use `--target-jobs` for concurrent target reports and keep `--jobs *
 --stats-only` for a fast inventory or target-specific commands such as
 `./afl/report.sh fromcube --jobs 2` for focused reachability updates.
 
-Before a QA coverage rerun, clear stale generated artifacts so old report roots
-and profile counters cannot be mistaken for new coverage:
-
-```bash
-git clean -fdX afl/reports/generated
-find afl/tmp -mindepth 1 -depth -delete
-find . \( -name '*.profraw' -o -name '*.profdata' -o -name '*.gcda' -o -name '*.gcno' \) -type f -delete
-```
-
-Preserve checked-in seed corpora, dictionaries, and `afl/reports/generated/`
-placeholders. Use `git status --ignored --short afl/reports/generated afl/tmp`
-and a profile-counter `find` pass to verify the baseline before rerunning
-`./afl/start.sh` or `./afl/report.sh`.
+Use a new report root for each coverage run so previous artifacts remain
+available for comparison.
 
 Coverage reports should record the LLVM major used for both source coverage and
 static reachability. On this VM the default path is Clang/LLVM 21:
@@ -66,9 +53,8 @@ static reachability. On this VM the default path is Clang/LLVM 21:
 `llvm-profdata-21`/`llvm-cov-21`, and `reachability check-toolchain` should
 report `analyzer toolchain on LLVM 21`.
 
-Use `afl/dashboard/report-viewer/` for the static AFL report UI. The launcher
-serves the local `afl/` tree and opens the latest generated report unless a
-report directory is passed explicitly.
+Inspect `targets.tsv`, `summary.tsv`, `index.md`, and per-target logs under
+`afl/reports/generated/latest/` directly.
 
 Reachability list naming is semantic:
 

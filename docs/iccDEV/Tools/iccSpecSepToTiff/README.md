@@ -147,36 +147,6 @@ iccDumpProfile /tmp/extracted.icc
 - The spectral TIFF at `iccDEV/Testing/hybrid/Data/smCows380_5_780.tif` has
   81 SPP - it cannot be used as input (it is the expected output format)
 
-## Tested Configurations (2026-03-12)
-
-### Dedicated test suite (34/34 PASS)
-
-Run with: `bash .github/scripts/test-specseptotiff.sh`
-
-| Category | Tests | Status |
-|----------|-------|--------|
-| Error handling (missing args, bad files) | 6 | All PASS |
-| Basic merging (10-channel, 81-channel, 8x8, 16-bit) | 6 | All PASS |
-| Compression (LZW on/off, contig/sep) | 4 | All PASS |
-| Separation modes (contig, separated, compress+sep) | 4 | All PASS |
-| ICC profile embedding (various profiles) | 4 | All PASS |
-| Cross-validation (output verification with iccTiffDump) | 10 | All PASS |
-
-### Mass testing (48 option combos)
-
-All combinations of `compress x sep x profile x seed_series`:
-
-| Compress | Sep | ICC Profile | Seed Series | Status |
-|----------|-----|-------------|-------------|--------|
-| 0 | 0 | None | spec, wl, ch8, white | All PASS |
-| 0 | 1 | None | spec, wl, ch8, white | All PASS |
-| 1 | 0 | None | spec, wl, ch8, white | All PASS |
-| 1 | 1 | None | spec, wl, ch8, white | All PASS |
-| 0-1 | 0-1 | sRGB_D65_MAT.icc | spec, wl, ch8, white | All PASS |
-| 0-1 | 0-1 | Rec2020rgbSpectral.icc | spec, wl, ch8, white | All PASS |
-
-**0 ASAN, 0 UBSAN across all 82 test runs.**
-
 ## Code Coverage (V2.1 Fuzzer vs Tool)
 
 | Component | Tool (mass test) | Fuzzer (2,256 corpus) | Winner |
@@ -201,7 +171,6 @@ LD_LIBRARY_PATH=iccDEV/Build/IccProfLib:iccDEV/Build/IccXML \
 - [iccApplyProfiles](../iccApplyProfiles/) - Apply ICC transforms to TIFF images
 - CFL fuzzer: `icc_specsep_fuzzer` (V2.1) - Fuzz the spectral separation pipeline
   with ICC profile embedding support
-- Test script: `.github/scripts/test-specseptotiff.sh` - 34-test dedicated suite
 
 ## Version
 

@@ -35,7 +35,6 @@ Post-run helpers:
 
 - `afl/status.sh dump --detail`: passed.
 - `afl/map.sh dump --queue`: mapped 858 inputs and 11309 edges.
-- `afl/triage.sh dump`: no crashes or hangs found.
 - `afl/minimize.sh dump --queue`: reduced 858 queue entries to 416.
 
 ## Reachability

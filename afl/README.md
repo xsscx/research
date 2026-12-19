@@ -31,7 +31,7 @@ bash -n afl/iccapply-args.conf afl/targets.sh afl/start.sh
 ./afl/start.sh applyprofiles
 ```
 
-All AFL helpers source the same config, so start, seed dry runs, triage, maps,
+The AFL campaign helpers source the same config, so start, seed screening, maps,
 coverage, and minimization use the updated argv. A running fuzzer does not
 reload the file: stop and restart it. The ordinary restart resumes its existing
 queue. Use `--fresh` only when the new argv changes what `@@` represents, the
@@ -65,7 +65,6 @@ that separate checkout is available. Override its location with
 ./afl/start.sh --sanitizer thread --time 60 applyprofiles-row
 ./afl/status.sh dump --detail
 ./afl/report.sh all --no-coverage
-./afl/triage.sh dump
 ./afl/stop.sh dump
 ```
 
@@ -102,7 +101,7 @@ statically links a pinned, instrumented LLVM libc++; an uninstrumented system
 C++ library does not satisfy MSan's dependency contract. Sanitizer findings
 are fatal, and `build.sh` verifies the deployed `iccDumpProfile` contains the
 expected runtime handler before reporting success. Runtime options shared by
-fuzzing, mapping, minimization, seed validation, and triage live in
+fuzzing, mapping, minimization, and seed screening live in
 `afl/sanitizer-env.sh`.
 
 For an `iccApplyToLink` finding, derive the exact profile sequence and intent
@@ -190,23 +189,19 @@ The campaign review in `~/afl-review.md` identifies these practical next steps:
 | Context/path variants | `./afl/build.sh --ctx` and `./afl/build.sh --ngram N` | Use for A/B coverage experiments with separate build and bin dirs. |
 | Corpus minimization | `./afl/minimize.sh` | Run on mature queues with low favored ratios or plateauing cycles. |
 | Slow target lanes | `*-fast` targets in `afl/targets.sh` | Prefer small-seed fast lanes for expensive report/visualization tools. |
-| Hangs | `./afl/triage.sh <target>` | Replay saved hangs with the configured upstream argv and timeout. |
+| Hangs | `iccDEV/Build/Tools/` | Run the saved artifact with the unpatched tool and record the literal argv, exit status, and raw output. |
 | Coverage mapping | `./afl/map.sh` | Compare queue, crash, hang, or input coverage before promoting artifacts. |
 | Source coverage | AFLplusplus `cov-analysis` | Build a dedicated coverage binary and annotate AFL queues with LLVM source coverage. |
 | Static reachability | AFLplusplus `fuzz-reachability` | Cross-reference cov-analysis with reachable-but-unreached functions. |
 | ICC custom mutator | `./afl/build-mutator.sh` and `./afl/start.sh TARGET --mutator icc` | Use on raw ICC targets; keep native AFL++ mutations enabled for production campaigns. |
-| Dashboard | AFL++ StatsD + Prometheus + Grafana | Export long-run trends without parsing `fuzzer_stats` manually. |
 
 Persistent mode remains future work because it requires upstream tool changes.
 The checked-in ICC custom mutator is compiled as a shared object and rebuilds
 profile structure after mutation; see [mutators/README.md](mutators/README.md).
 
-Address-sanitizer `triage.sh` selects the canonical upstream tool by default.
-Memory and thread modes retain their dedicated sanitizer binaries. A plain hang
-is actionable only after two consecutive direct replays time out;
-`AFL_TRIAGE_HANG_REPEATS` can raise or lower that count. Use
-`AFL_TRIAGE_CANONICAL_BUILD=0` only for a deliberate second replay against the
-local AFL binary.
+Confirm a suspected crash or hang with the unpatched upstream command-line
+tool and preserved artifact. Record the exact invocation, exit status, and raw
+diagnostic; a timeout marker in AFL output alone is not confirmation.
 
 The broad `dump` and `dump-diag` lanes use `-v 75`: every tag is still parsed
 and described, but the legacy `>75` CLUT-cell expansion is not entered. The
@@ -286,10 +281,10 @@ Validate and stage the lane before a campaign:
 ./afl/start.sh fromxml-includes --fresh
 ```
 
-Replay include-lane queues and findings through `afl/triage.sh`, `afl/map.sh`,
-or `afl/minimize.sh`. These helpers restore the staged working directory.
-Running `iccFromXml` directly from the repository root is not equivalent:
-relative `Filename` dependencies will be missing. AFL state belongs under
+Use `afl/map.sh` or `afl/minimize.sh` for campaign analysis. For a finding,
+run the unpatched `iccFromXml` tool directly from the staged working directory
+with the preserved input and support files. Running it from the repository
+root misses relative `Filename` dependencies. AFL state belongs under
 `afl/afl-<target>/output/<instance>/`; a single campaign uses `default`, while
 parallel campaigns use `main` and `secondary_N`.
 
@@ -306,24 +301,11 @@ validation. For that reason, the default `run-all.sh` schedule omits them;
 select `qa`, `all`, or an individual config target when that surface is the
 intended test.
 
-## Dashboard and Coverage
+## Coverage
 
 AFL++, `cov-analysis`, and `fuzz-reachability` can be installed outside the repo
 under `~/work/copilot/tools/`. Source `~/work/copilot/tools/env.sh` to prefer
 that local toolchain over system packages.
-
-AFL++ can emit StatsD metrics for Grafana dashboards. Start the local
-Prometheus/StatsD/Grafana stack from `afl/dashboard/`, then export StatsD knobs
-when launching fuzzers:
-
-```bash
-cd afl/dashboard && docker compose up -d
-AFL_STATSD=1 AFL_STATSD_TAGS_FLAVOR=dogstatsd ./afl/start.sh dump --parallel 4
-```
-
-The dashboard stack exposes Prometheus on port 9090, Grafana on port 3000, and
-the StatsD exporter on UDP 8125 / TCP 9102. Keep remote terminal/control off;
-this dashboard is local infrastructure for fuzzer telemetry only.
 
 For source coverage, use the script-managed static coverage workflow. It builds
 a separate static LLVM coverage binary, optionally generates `fuzz-reachability`
@@ -386,49 +368,24 @@ profdata, AFL queues, and minimized corpora live under
 `afl/reports/generated/` by default and are ignored by git. There is no
 `afl/report/` directory; `afl/report.sh` is the generator script.
 
-After fresh campaigns have run, generate all-target stats, maps, triage,
-coverage, reachability, and profiling references with:
+After fresh campaigns have run, generate all-target stats, maps, coverage,
+reachability, and profiling references with:
 
 ```bash
-source ~/work/copilot/tools/env.sh
 ./afl/report.sh all --jobs 2 --target-timeout 3600
 ```
 
 `report.sh` writes `status.json`, `targets.tsv`, `index.md`, per-target
-`afl-showmap` files, triage logs, `cov-analysis` output, static reachability
+`afl-showmap` files, `cov-analysis` output, static reachability
 lists, runtime function lists, reachability JSON, and `coverage.profdata`
 paths. Targets without a fresh AFL queue are marked `not_started`. If one
-coverage/reachability target exceeds `--target-timeout`, the report logs a
-warning and continues with later targets instead of blocking the whole index.
+coverage/reachability target exceeds `--target-timeout`, the report marks it
+`failed`, writes its log, continues with later targets, and exits nonzero after
+writing the index.
 
-Open the AFL-specific static report viewer from the `afl/` tree:
-
-```bash
-./afl/report-ui.sh
-```
-
-The viewer uses browser `fetch()`, so open it through the local HTTP URL printed
-by `afl/report-ui.sh`; opening `afl/dashboard/report-viewer/index.html`
-directly as a `file://` URL will not load report files. The scripts maintain
-`afl/reports/generated/latest` as an ignored symlink to the most recent report.
-
-Pass an explicit generated report directory when needed:
-
-```bash
-./afl/report-ui.sh afl/reports/generated/afl-report-YYYYMMDDTHHMMSSZ
-```
-
-Pass an external report root when reviewing session artifacts from
-`~/work/copilot`; the launcher mounts it below
-`afl/reports/generated/external-*` for local viewing:
-
-```bash
-./afl/report-ui.sh /home/h02332/work/copilot/afl-report-stats-validation-20260702T0940
-```
-
-The checked-in UI lives at `afl/dashboard/report-viewer/`. The launcher serves
-only the local `afl/` directory, so generated Markdown, JSON, TSV, coverage
-HTML, and external-report symlinks are browsed from the same AFL-specific root.
+Inspect `afl/reports/generated/latest/targets.tsv`, `summary.tsv`, and
+per-target logs directly. The ignored `latest` symlink points to the most
+recent generated report.
 
 To run every AFL target from a fresh state and then generate that report:
 
@@ -458,7 +415,7 @@ target that was still gaining coverage should be resumed without this preset.
 ./afl/run-all.sh pawgreport --coverage-boost --seconds 21600 --parallel 4 --no-coverage
 ```
 
-Use `--no-coverage` for a faster stats/maps/triage pass, or `--dry-run` to audit
+Use `--no-coverage` for a faster stats/maps pass, or `--dry-run` to audit
 the target list before launching campaigns.
 
 For a separate distance-guided A/B lane, build the main target with AFL++
@@ -618,10 +575,9 @@ Promote only durable crash, hang, timeout, or minimized queue evidence to
 - Target definitions: `afl/targets.sh`
 - Build variants: `afl/build.sh`
 - Queue runner: `afl/start.sh`
-- Status and triage: `afl/status.sh`, `afl/triage.sh`
+- Status: `afl/status.sh`
 - Coverage and minimization: `afl/map.sh`, `afl/minimize.sh`
 - Source coverage/reachability: `afl/coverage.sh`
 - Startup-root reachability audits: `afl/startup-roots.sh`
 - Runtime staging and replay review: `docs/afl/runtime-staging-and-replay.md`
-- Dashboard: `afl/dashboard/`
 - Upstream tools: AFLplusplus AFL++, `cov-analysis`, and `fuzz-reachability`

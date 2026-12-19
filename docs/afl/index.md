@@ -51,18 +51,11 @@ target binary was deployed. If the preserved
 `afl/iccDEV` checkout predates the HEIF or current TIFF CLI contracts, run
 `./afl/build.sh --refresh-iccdev` explicitly.
 
-After triage or a compiler/runtime update, run the bounded deterministic
-`iccApplyProfiles` sanitizer, Memcheck, and Helgrind checks documented in
-`iccapplyprofiles-qa.md`. Their evidence belongs under a native Linux path such
-as `/home/xss/qa`, not the repository or a Windows-mounted `/mnt/*` path.
+For a finding, invoke the unpatched `iccDEV/Build/Tools/` executable directly
+with the saved input and record its exit status and raw diagnostic.
 
 For MSan, use an independent unpatched `iccDEV/Build-MSan/Tools/` build. The
 final command must invoke that tool directly with existing file paths.
-`test-iccApplyToLink.sh`
-automatically sweeps `afl/marked/applytolink/` and
-`afl/marked/applytolink-cube/` when those directories exist. Override the sweep
-inputs with colon-separated `ICCDEV_APPLYTOLINK_AFL_DIRS` and
-`ICCDEV_APPLYTOLINK_CUBE_AFL_DIRS`.
 
 ## Target Model
 
@@ -89,8 +82,8 @@ bash -n afl/iccapply-args.conf afl/targets.sh afl/start.sh
 ```
 
 The restart resumes the existing queue by default. Use `--fresh` when the edit
-changes the fuzzed input's role or format. Triage, mapping, coverage, and
-minimization source the same config and therefore replay with the same argv.
+changes the fuzzed input's role or format. Mapping, coverage, and minimization
+source the same config for campaign analysis.
 
 `./afl/build.sh` builds the current upstream `master` checkout. Sanitizer modes
 are intentionally separate: `address` (the default) combines ASan, UBSan,
@@ -98,10 +91,10 @@ IntegerSanitizer, and the float checks; `memory` uses MSan with origin tracking;
 and `thread` uses TSan. The default output directories are `afl/bin/`,
 `afl/bin-msan/`, and `afl/bin-tsan/`, with matching isolated build and
 third-party prefixes. Set `AFL_SANITIZER=memory` or `thread` when using
-`start.sh`, `screen-corpus.sh`, `map.sh`, `minimize.sh`, or `triage.sh`; an
-explicit `AFL_BIN_DIR` still takes precedence. `start.sh` and `triage.sh` also
-accept the equivalent `--sanitizer memory` or `--sanitizer thread` option. Do
-not combine these sanitizer modes in one binary.
+`start.sh`, `screen-corpus.sh`, `map.sh`, or `minimize.sh`; an explicit
+`AFL_BIN_DIR` still takes precedence. `start.sh` also accepts the equivalent
+`--sanitizer memory` or `--sanitizer thread` option. Do not combine these
+sanitizer modes in one binary.
 
 `start.sh` accepts `--time SEC` as the cross-launcher spelling for AFL's
 `--run-time SEC`; both pass AFL++ `-V SEC`. For `iccApplyProfiles`, the
@@ -132,23 +125,14 @@ standard-library state and make every seed look like a crash. `build.sh`
 rejects an MSan tool that retains a shared libstdc++ or libc++ dependency.
 
 `./afl/build-iccdev-msan.sh` separately builds the unpatched `iccDEV/` checkout
-with plain Clang and MSan-instrumented C++, XML, and image dependencies. It
-builds and verifies every command-line tool selected by MSan triage, including
-the JSON and XML conversion tools. MSan triage requires this non-AFL build,
-verifies that it contains MSan and no AFL instrumentation or shared C++ runtime
-boundary, and stops instead of falling back to `afl/bin-msan/`. Override a build
-outside the checkout with
-`ICCDEV_MSAN_BUILD_DIR=/path/to/build`; use `ICCDEV_MSAN_BIN=/path/to/tool` only
-for an equivalently verified independent build.
+with plain Clang and MSan-instrumented C++, XML, and image dependencies. For
+MSan confirmation, invoke the resulting `iccDEV/Build-MSan/Tools/` executable
+directly with the saved input. Do not substitute an AFL binary. Override the
+build location with `ICCDEV_MSAN_BUILD_DIR=/path/to/build`.
 
-To confirm a finding against the local AFL patch stack, first run
-`./afl/build.sh --with-patches`, then build a non-AFL binary from that isolated
-source with `ICCDEV_MSAN_SOURCE_DIR=$PWD/afl/iccDEV`, an external
-`ICCDEV_MSAN_BUILD_DIR`, and
-`./afl/build-iccdev-msan.sh --skip-dependencies --allow-patched-source`.
-Set the same `ICCDEV_MSAN_BUILD_DIR` while running `triage.sh`. The report labels
-that replay `canonical-msan-patched`; the default root build is labeled
-`canonical-msan-unpatched`.
+For a patch comparison, build the patched source separately and invoke its
+tool with the same literal arguments. Label each observed result by the source
+revision and build mode.
 
 The current target list includes tool-level coverage for profile dumping,
 XML/JSON conversion, image extraction, CUBE import, PAWG reporting, profile
@@ -350,7 +334,6 @@ the profile to fit that lane's testcase policy.
 ./afl/start.sh applynamedcmm-hybrid-pcc --fresh --seed-only --seed-order sorted
 ./afl/start.sh applynamedcmm-cfg --mode rare --run-time 300
 .github/scripts/validate-afl-applynamedcmm-targets.sh
-bash .github/scripts/test-iccApplyNamedCmm.sh --quick --asan
 ```
 
 The target-contract validator is binary-independent. It checks the four target
@@ -485,7 +468,7 @@ reachability check-toolchain
 
 `./afl/report.sh all` emits the final `targets.tsv` in the order reported by
 `./afl/start.sh --list`. Targets without AFL output are recorded as
-`not_started` and skipped quickly; targets with output run map, triage, source
+`not_started` and skipped quickly; targets with output run map, source
 coverage, and reachability steps unless disabled. Use `--target-jobs N` to run
 independent targets concurrently; choose `--jobs * --target-jobs` near the
 available CPU count. The default whole-target coverage timeout is 3600 seconds,
@@ -498,9 +481,6 @@ prefer a single target command such as
 `./afl/report.sh fromcube --jobs 2 --target-timeout 3600`.
 Each report root includes `summary.tsv`; use it for pipeline checks and quick
 artifact counts without parsing Markdown.
-Use `./afl/report.sh TARGET --marked-only` when reviewing already marked
-reproduction artifacts; it skips maps and coverage and triages only
-`afl/marked/TARGET`.
 During long runs, monitor `afl/reports/generated/latest/targets.tsv`, the
 per-target logs under `afl/reports/generated/latest/logs/`, and
 `./afl/status.sh --json`.
@@ -511,7 +491,7 @@ per-target logs under `afl/reports/generated/latest/logs/`, and
 |-------|-----|
 | Runs real tool binaries | Runs LibFuzzer harnesses |
 | Best for CLI parsing, file handling, and user-facing repros | Best for deep library coverage |
-| Triage against upstream reference tools | Compare patched vs unpatched builds |
+| Produces direct upstream CLI findings | Compares patched vs unpatched library builds |
 
 Use AFL++ findings to produce concrete tool repros, then validate the same
 root cause through upstream ASAN/UBSAN builds before filing or patching.
@@ -546,26 +526,14 @@ exact command, input path, exit mode, and sanitizer summary.
 Locally retained findings with exact replay commands are recorded in
 `docs/afl/local-reproductions.md`.
 
-Timeout-only artifacts are not automatically actionable. `afl/triage.sh`
-separates `TIMEOUT`, `TIMEOUT_WITH_SANITIZER`, `SANITIZER`, `SIGNAL`,
-`SOFT_FAIL`, and `CLEAN`. Address-sanitizer triage selects the canonical
-upstream build by default; memory triage uses its independent MSan build, and
-thread triage uses the selected TSan build. Plain hangs must time out twice
-consecutively; override that count with
-`AFL_TRIAGE_HANG_REPEATS=N`. Set `AFL_TRIAGE_CANONICAL_BUILD=0` only for an
-intentional local AFL-patch replay, and set `AFL_TRIAGE_MARK_TIMEOUTS=0` to
-avoid marking plain timeout-only inputs while still preserving sanitizer and
-signal findings.
-Tool scratch paths default under `afl/tmp`; override with `AFL_TMP_ROOT` only
-when a run needs a different local scratch directory.
+Timeout-only artifacts require direct confirmation with the unpatched tool.
+Record the tool's exit status and raw output; the AFL label is a lead, not a
+classification. Tool scratch paths default under `afl/tmp`; override with
+`AFL_TMP_ROOT` only when a run needs a different local scratch directory.
 
-```bash
-ASAN_OPTIONS=detect_leaks=0,halt_on_error=1,abort_on_error=1 \
-UBSAN_OPTIONS=halt_on_error=1,print_stacktrace=1 \
-LD_LIBRARY_PATH=iccDEV/Build/IccProfLib:iccDEV/Build/IccXML \
-  timeout 30 iccDEV/Build/Tools/IccDumpProfile/iccDumpProfile \
-  path/to/input.icc ALL
-```
+Give the maintainer the exact unpatched executable, complete arguments, and
+absolute paths on one copy-paste line. Run that command yourself and include
+the observed exit status and unfiltered diagnostic.
 
 The broad `dump` and `dump-diag` lanes use verbosity 75, which is the highest
 legacy level that does not enumerate every CLUT cell. `dump-read` preserves
@@ -577,5 +545,5 @@ most of their budget building output.
 
 - Keep exact target counts, corpus sizes, and dated coverage figures in reports
   or command output.
-- Use `./afl/status.sh --detail` when deciding what to stop, reap, or triage.
+- Use `./afl/status.sh --detail` when deciding what to stop or reap.
 - Use `./afl/stop.sh --reap` only for stale empty output state.

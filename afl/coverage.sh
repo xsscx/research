@@ -25,12 +25,6 @@ COVERAGE_TIMEOUT="${AFL_COVERAGE_TIMEOUT:-5}"
 
 source "$REPO_ROOT/afl/targets.sh"
 
-if [[ -f "$HOME/work/copilot/tools/env.sh" ]]; then
-    # Prefer locally-installed AFL++ analysis tools when available.
-    # shellcheck source=/dev/null
-    source "$HOME/work/copilot/tools/env.sh"
-fi
-
 usage() {
     sed -n '2,8p' "$0" | sed 's/^# \?//'
     echo ""

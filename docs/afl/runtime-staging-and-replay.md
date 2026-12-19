@@ -17,12 +17,9 @@ from that directory, mutates only the primary XML input, and writes normal AFL
 state to `afl/afl-fromxml-includes/output/default`. Sidecar TXT/XML files are
 support state, not queue or crash artifacts.
 
-Use this checked workflow:
-
-```bash
-.github/scripts/validate-afl-fromxml-includes.sh
-./afl/triage.sh fromxml-includes
-```
+For a finding, run the unpatched `iccDEV/Build/Tools/IccFromXml/iccFromXml`
+executable directly from the staged support directory with the saved XML
+input. Record the literal command, exit status, and raw sanitizer output.
 
 ## Output layout and isolation
 

@@ -68,7 +68,7 @@ usage() {
     echo "  --not-started     run only targets without existing fuzzer_stats"
     echo "  --low-coverage N  run only targets with best bitmap coverage below N percent"
     echo "  --no-report       run fuzzers only"
-    echo "  --no-coverage     report stats/maps/triage only"
+    echo "  --no-coverage     report stats and maps only"
     echo "  --dry-run         print targets and commands without running"
     echo "  --help, -h        show help"
     echo ""

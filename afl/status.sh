@@ -246,7 +246,7 @@ collect_instance() {
     pid="${pid:-"-"}"
 
     if [[ "$crashes" -gt 0 || "$hangs" -gt 0 || "$crash_files" -gt 0 || "$hang_files" -gt 0 ]]; then
-        action="$REPO_ROOT/afl/triage.sh $target"
+        action="Review saved findings under $inst_dir"
     elif [[ "$state" == "STOPPED" ]]; then
         action="$REPO_ROOT/afl/start.sh $target"
     else

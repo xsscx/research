@@ -95,9 +95,8 @@ cd cfl && ./build.sh --refresh-iccdev
   dynamically loads one of those libraries; an uninstrumented dependency
   allocation can otherwise appear to be an input-driven uninitialized read at
   the next intercepted libc call.
-- Run `cfl/test-msan-dependencies.sh` after memory builds. It checks the linked
-  dependency boundary and replays the preserved FromXml artifact plus the
-  apply-profiles `TIFFClose()` false-positive controls.
+- The memory build checks instrumented archives and rejects fuzzers that load
+  an uninstrumented shared dependency.
 - Do not enable source-profile instrumentation or `LLVM_PROFILE_FILE` for MSan;
   use LibFuzzer's sanitizer-coverage counters for that lane.
 - Address builds run with leak detection on by default in the launcher,

@@ -12,7 +12,6 @@ command-line parser in:
 - `afl/start.sh`
 - `afl/map.sh`
 - `afl/minimize.sh`
-- `afl/triage.sh`
 - `afl/coverage.sh`
 
 ## Findings
@@ -65,16 +64,16 @@ exit=0
   unrelated tool schemas.
 - `start.sh`: applies `SEED_INCLUDE_REGEX`.
 - `start.sh`: runs seed dry-runs and `afl-fuzz` from the repo root.
-- `map.sh`, `minimize.sh`, `triage.sh`, `coverage.sh`: replay targets from the
-  repo root so reporting, minimization, and triage match live fuzzing.
+- `map.sh`, `minimize.sh`, `coverage.sh`: replay targets from the repo root
+  for campaign analysis.
 
 ## Validation
 
 Syntax and encoding:
 
 ```text
-bash -n start.sh targets.sh map.sh minimize.sh triage.sh coverage.sh
-file start.sh targets.sh map.sh minimize.sh triage.sh coverage.sh
+bash -n start.sh targets.sh map.sh minimize.sh coverage.sh
+file start.sh targets.sh map.sh minimize.sh coverage.sh
 ```
 
 All edited shell scripts are ASCII text, and `bash -n` returned success.

@@ -32,13 +32,11 @@ Build the AFL-instrumented tools against patched upstream `master`:
 
 The default remains an unpatched upstream comparison build.
 
-For independent, symbolized MSan confirmation against the same patched source,
-build outside the source checkout and then point triage at that build:
+For independent, symbolized MSan comparison against the same patched source,
+build outside the source checkout and invoke its tool directly:
 
 ```bash
 ICCDEV_MSAN_SOURCE_DIR="$PWD/afl/iccDEV" \
 ICCDEV_MSAN_BUILD_DIR="$HOME/qa/iccDEV-patched-msan-build" \
 ./afl/build-iccdev-msan.sh --skip-dependencies --allow-patched-source
-ICCDEV_MSAN_BUILD_DIR="$HOME/qa/iccDEV-patched-msan-build" \
-./afl/triage.sh --sanitizer memory TARGET
 ```

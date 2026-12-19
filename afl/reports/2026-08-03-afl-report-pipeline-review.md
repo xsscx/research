@@ -54,8 +54,8 @@ for a long replay:
 ./afl/report.sh all --jobs 2 --target-jobs 2 --target-timeout 3600
 ```
 
-The full run should publish the generated root through `./afl/report-ui.sh` and
-copy durable findings into `afl/reports/` instead of committing generated HTML,
+Inspect the generated root directly and copy durable findings into
+`afl/reports/` instead of committing generated HTML,
 queues, profdata, or temporary coverage build trees.
 
 ## QA baseline reset - 2026-08-03

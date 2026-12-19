@@ -266,10 +266,9 @@ pins in `afl/third_party/versions.sh`; XML iconv and module support and optional
 TIFF codecs outside that dependency set stay disabled. This complete boundary
 is required because a system library allocation can otherwise appear to be an
 input-driven uninitialized read at the next intercepted libc call. The memory
-build rejects every fuzzer that dynamically loads one of these dependencies,
-then replays the preserved FromXml boundary artifact plus both apply-profiles
-`TIFFClose()` artifacts from issue #2701 and the U2 run. Run the same gate
-directly with `cfl/test-msan-dependencies.sh`.
+build rejects every fuzzer that dynamically loads one of these dependencies.
+Replay a finding with the unpatched `iccDEV/Build/Tools/` executable and the
+preserved input when confirming an upstream defect.
 The instrumented libc++ runtime is a static non-PIC archive, so the MSan CMake
 configuration intentionally disables iccDEV shared libraries and links CMake
 regression executables to the instrumented static targets. This avoids invalid

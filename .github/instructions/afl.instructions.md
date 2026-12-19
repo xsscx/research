@@ -55,7 +55,6 @@ profile. Do not seed either lane from `test-profiles/`, `extended-test-profiles/
 ./afl/status.sh --detail
 ./afl/status.sh --json | jq .
 ./afl/stop.sh dump
-./afl/triage.sh dump
 .github/scripts/check-afl-cfl-patches.sh
 .github/scripts/validate-afl-applynamedcmm-targets.sh
 .github/scripts/validate-afl-jpeg-seeds.sh
@@ -170,7 +169,7 @@ durable fixtures.
 Do not turn an AFL finding or script correction into a new regression source,
 CTest target, synthetic fixture, or test-only validator in this repository.
 Fix the tool patch, target definition, launcher, seed policy, or dictionary and
-validate with the preserved real AFL artifact and existing replay helpers.
+validate with the preserved real AFL artifact and direct unpatched tool command.
 
 ## Triage Rule
 

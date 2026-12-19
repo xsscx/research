@@ -57,19 +57,7 @@ Report completion:
 - Edge coverage: 2.88% (3,340 / 115,928)
 - Stability: 99.94%
 - Crashes: 0
-- Hangs: 35 in AFL stats, but triage found no replayable hangs in the canonical crash/hang locations
-
-`afl/triage.sh fromcube` output:
-
-```text
---- Crashes ---
-  No crashes found
-
---- Hangs ---
-  No hangs found
-
-[OK] Triage complete
-```
+- Hangs: 35 in AFL stats; these require direct upstream CLI confirmation.
 
 ## Reachability Output
 
@@ -261,26 +249,6 @@ as the long-lived queue much faster and without crashes. The next coverage
 growth step should run from a fresh aligned output, or explicitly import these
 seeds into the long-lived queue before resuming; merely reseeding `afl-fromcube/input`
 does not affect an AFL `-i-` resume run.
-
-## Report UI
-
-The generated report is available through the existing AFL dashboard launcher:
-
-```bash
-./afl/report-ui.sh afl/reports/generated/afl-report-fromcube-reachability-20260705T124855Z
-```
-
-Default launcher behavior also works because `afl/reports/generated/latest` points to this report:
-
-```bash
-./afl/report-ui.sh
-```
-
-The URL printed by the launcher will be:
-
-```text
-http://127.0.0.1:8765/dashboard/report-viewer/?report=reports/generated/afl-report-fromcube-reachability-20260705T124855Z
-```
 
 ## Artifact Index
 

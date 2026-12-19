@@ -980,15 +980,33 @@ if [[ "$SANITIZER_MODE" != "thread" ]]; then
 fi
 
 if [[ "$SANITIZER_MODE" == "memory" ]]; then
-  MSAN_PROBE="$OUTPUT_DIR/${TARGET_FUZZER:-icc_proflib_fuzzer}"
-  if ldd "$MSAN_PROBE" 2>/dev/null | grep -Eq 'libstdc\+\+|libc\+\+'; then
-    echo "[FAIL] MemorySanitizer binary depends on an uninstrumented shared C++ standard library"
+  if ! command -v readelf >/dev/null 2>&1; then
+    echo "[FAIL] readelf is required to inspect MSan binary dependencies" >&2
     exit 1
   fi
-  echo "[OK] Instrumented static libc++"
-  if [[ -z "$TARGET_FUZZER" ]]; then
-    "$SCRIPT_DIR/test-msan-dependencies.sh"
+  shopt -s nullglob
+  if [[ -n "$TARGET_FUZZER" ]]; then
+    msan_binaries=("$OUTPUT_DIR/$TARGET_FUZZER")
+  else
+    msan_binaries=("$OUTPUT_DIR"/icc_*_fuzzer)
   fi
+  shopt -u nullglob
+  if [[ ${#msan_binaries[@]} -eq 0 ]]; then
+    echo "[FAIL] No MSan fuzzer binaries found in $OUTPUT_DIR" >&2
+    exit 1
+  fi
+  for binary in "${msan_binaries[@]}"; do
+    if [[ ! -x "$binary" ]] || ! dynamic_info="$(readelf -d "$binary" 2>&1)"; then
+      echo "[FAIL] Cannot inspect MSan binary dependencies: $binary" >&2
+      exit 1
+    fi
+    if grep -Eq 'Shared library: \[lib(stdc\+\+|c\+\+|heif|xml2|z\.so|png|tiff|jpeg|webp|zstd|lzma|deflate)' <<< "$dynamic_info"; then
+      echo "[FAIL] MSan fuzzer loads an uninstrumented shared dependency: $binary" >&2
+      printf '%s\n' "$dynamic_info" >&2
+      exit 1
+    fi
+  done
+  echo "[OK] MSan fuzzers use instrumented static dependencies"
 fi
 
 if [ "$SKIPPED" -gt 0 ]; then

@@ -1,5 +1,5 @@
 #!/bin/bash
-# afl/report.sh - Generate stats, maps, triage, coverage, and reachability reports
+# afl/report.sh - Generate stats, maps, coverage, and reachability reports
 #
 # Usage: ./afl/report.sh [target|all] [--report-root DIR] [--jobs N] [--target-jobs N] [--target-timeout N]
 
@@ -13,19 +13,12 @@ TARGET_JOBS="${AFL_REPORT_TARGET_JOBS:-1}"
 RUN_COVERAGE=1
 RUN_REACHABILITY=1
 RUN_MAPS=1
-RUN_TRIAGE=1
-MARKED_ONLY=0
 REUSE_BUILD="${AFL_REPORT_REUSE_BUILD:-0}"
 COVERAGE_TIMEOUT="${AFL_REPORT_COVERAGE_TIMEOUT:-5}"
 TARGET_TIMEOUT="${AFL_REPORT_TARGET_TIMEOUT:-3600}"
 TARGET_FILTER=""
 
 source "$REPO_ROOT/afl/targets.sh"
-
-if [[ -f "$HOME/work/copilot/tools/env.sh" ]]; then
-    # shellcheck source=/dev/null
-    source "$HOME/work/copilot/tools/env.sh"
-fi
 
 usage() {
     sed -n '2,5p' "$0" | sed 's/^# \?//'
@@ -34,9 +27,8 @@ usage() {
     echo "  --report-root DIR  write generated reports under DIR"
     echo "  --jobs N           replay/build jobs for coverage"
     echo "  --target-jobs N    run up to N targets concurrently; default ${TARGET_JOBS}"
-    echo "  --stats-only       collect status/index files without map, triage, or coverage replay"
-    echo "  --marked-only      triage only afl/marked/<target>; skip maps and coverage"
-    echo "  --no-coverage      collect stats/maps/triage only"
+    echo "  --stats-only       collect status/index files without map or coverage replay"
+    echo "  --no-coverage      collect stats and maps only"
     echo "  --no-reachability  run coverage without reachability annotation"
     echo "  --fresh-build      rebuild coverage/reachability artifacts"
     echo "  --reuse-build      reuse coverage/reachability build artifacts"
@@ -112,14 +104,6 @@ while [[ $# -gt 0 ]]; do
         --stats-only)
             RUN_COVERAGE=0
             RUN_MAPS=0
-            RUN_TRIAGE=0
-            shift
-            ;;
-        --marked-only)
-            MARKED_ONLY=1
-            RUN_COVERAGE=0
-            RUN_MAPS=0
-            RUN_TRIAGE=1
             shift
             ;;
         --no-reachability) RUN_REACHABILITY=0; shift ;;
@@ -153,7 +137,7 @@ if [[ -n "$TARGET_FILTER" ]] && ! target_known "$TARGET_FILTER"; then
     exit 1
 fi
 
-mkdir -p "$REPORT_ROOT"/{maps,triage,coverage,logs,target-rows}
+mkdir -p "$REPORT_ROOT"/{maps,coverage,logs,target-rows}
 mkdir -p "$AFL_BASE/reports/generated"
 update_latest_report_link
 
@@ -169,7 +153,7 @@ else
     "$REPO_ROOT/afl/status.sh" all --json > "$STATUS_JSON"
 fi
 
-printf 'target\tstate\tqueue\tstats\tmap\ttriage\tcoverage\treachability\tstatic_reachable\tstatic_unreachable\tcovered\tnot_covered_reachable\tcovered_unreachable\tprofdata\n' > "$TARGETS_TSV"
+printf 'target\tstate\tqueue\tstats\tmap\tcoverage\treachability\tstatic_reachable\tstatic_unreachable\tcovered\tnot_covered_reachable\tcovered_unreachable\tprofdata\n' > "$TARGETS_TSV"
 
 targets=()
 if [[ -n "$TARGET_FILTER" ]]; then
@@ -178,24 +162,34 @@ else
     targets=("${AFL_TARGETS[@]}")
 fi
 
+write_empty_row() {
+    local target="$1" state="$2" row_file="$3" field
+    {
+        printf '%s\t%s' "$target" "$state"
+        for ((field=0; field<11; field++)); do
+            printf '\t'
+        done
+        printf '\n'
+    } > "$row_file"
+}
+
 process_target() {
     local target="$1"
     local row_file="$2"
     echo "[INFO] Reporting target: $target" >&2
 
-    set +eu
-    afl_configure_target "$target" >/dev/null 2>&1
-    set -eu
-    if [[ -z "${AFL_DIR:-}" || -z "${BINARY:-}" ]]; then
-        printf '%s\tnot_configured\t\t\t\t\t\t\t\t\t\t\t\n' "$target" > "$row_file"
-        echo "[WARN] Target not configured: $target" >&2
-        return 0
+    if ! afl_configure_target "$target" > "$REPORT_ROOT/logs/$target-config.log" 2>&1 ||
+        [[ -z "${AFL_DIR:-}" || -z "${BINARY:-}" ]]; then
+        write_empty_row "$target" not_configured "$row_file"
+        echo "[FAIL] Target not configured: $target; see $REPORT_ROOT/logs/$target-config.log" >&2
+        return 1
     fi
 
     local output_dir tool_bin_name coverage_cache_key instance child
-    local queue_dir stats_file map_file triage_file coverage_dir reachability_file
+    local queue_dir stats_file map_file coverage_dir reachability_file
     local static_reachable_file static_unreachable_file covered_file
     local not_covered_reachable_file covered_unreachable_file profdata_file
+    local target_status=0
 
     output_dir="$AFL_DIR/output"
     tool_bin_name="$(basename "$BINARY")"
@@ -217,7 +211,6 @@ process_target() {
     queue_dir="$output_dir/$instance/queue"
     stats_file="$output_dir/$instance/fuzzer_stats"
     map_file=""
-    triage_file=""
     coverage_dir=""
     reachability_file=""
     static_reachable_file=""
@@ -228,41 +221,18 @@ process_target() {
     profdata_file=""
 
     if [[ ! -d "$queue_dir" || ! -f "$stats_file" ]]; then
-        printf '%s\tnot_started\t\t\t\t\t\t\t\t\t\t\t\n' "$target" > "$row_file"
+        write_empty_row "$target" not_started "$row_file"
         echo "[INFO] Target has no AFL output: $target" >&2
         return 0
     fi
 
-    map_file="$REPORT_ROOT/maps/$target-showmap.txt"
-    triage_file="$REPORT_ROOT/triage/$target-triage.txt"
-
     if [[ "$RUN_MAPS" -eq 1 ]]; then
-        if "$REPO_ROOT/afl/map.sh" "$target" --instance "$instance" --queue --out "$map_file" > "$REPORT_ROOT/logs/$target-map.log" 2>&1; then
-            :
+        if "$REPO_ROOT/afl/map.sh" "$target" --instance "$instance" --queue --out "$REPORT_ROOT/maps/$target-showmap.txt" > "$REPORT_ROOT/logs/$target-map.log" 2>&1; then
+            map_file="$REPORT_ROOT/maps/$target-showmap.txt"
         else
             echo "WARN: map failed for $target; see $REPORT_ROOT/logs/$target-map.log" >&2
+            target_status=1
         fi
-    else
-        map_file=""
-    fi
-
-    if [[ "$RUN_TRIAGE" -eq 1 ]]; then
-        local triage_input_dir=""
-        if [[ "$MARKED_ONLY" -eq 1 ]]; then
-            triage_input_dir="$AFL_BASE/marked/$target"
-        fi
-        if [[ "$MARKED_ONLY" -eq 0 || -d "$triage_input_dir" ]]; then
-            if AFL_TRIAGE_INPUT_DIR="${triage_input_dir:-}" "$REPO_ROOT/afl/triage.sh" "$target" > "$triage_file" 2>&1; then
-                :
-            else
-                echo "WARN: triage failed for $target; see $triage_file" >&2
-            fi
-        elif [[ "$MARKED_ONLY" -eq 1 ]]; then
-            echo "No marked artifacts for $target" > "$triage_file"
-            :
-        fi
-    else
-        triage_file=""
     fi
 
     if [[ "$RUN_COVERAGE" -eq 1 ]]; then
@@ -294,17 +264,24 @@ process_target() {
             fi
         elif [[ "$coverage_exit" -eq 124 ]]; then
             echo "WARN: coverage timed out for $target after ${TARGET_TIMEOUT}s; see $coverage_log" >&2
+            target_status=1
         else
             echo "WARN: coverage failed for $target (exit=$coverage_exit); see $coverage_log" >&2
+            target_status=1
         fi
     fi
 
-    printf '%s\treported\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-        "$target" "$queue_dir" "$stats_file" "$map_file" "$triage_file" \
+    local target_state="reported"
+    if [[ "$target_status" -ne 0 ]]; then
+        target_state="failed"
+    fi
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+        "$target" "$target_state" "$queue_dir" "$stats_file" "$map_file" \
         "$coverage_dir" "$reachability_file" "$static_reachable_file" \
         "$static_unreachable_file" "$covered_file" "$not_covered_reachable_file" \
         "$covered_unreachable_file" "$profdata_file" > "$row_file"
     echo "[INFO] Finished target: $target" >&2
+    return "$target_status"
 }
 
 active_jobs=0
@@ -350,17 +327,16 @@ write_summary_tsv() {
             NR > 1 {
                 state[$2]++
                 if ($5 != "") maps++
-                if ($6 != "") triage++
-                if ($7 != "") coverage++
-                if ($8 != "") reachability++
-                if ($14 != "") profdata++
+                if ($6 != "") coverage++
+                if ($7 != "") reachability++
+                if ($13 != "") profdata++
             }
             END {
                 printf "targets_reported\t%d\n", state["reported"] + 0
+                printf "targets_failed\t%d\n", state["failed"] + 0
                 printf "targets_not_started\t%d\n", state["not_started"] + 0
                 printf "targets_not_configured\t%d\n", state["not_configured"] + 0
                 printf "map_artifacts\t%d\n", maps + 0
-                printf "triage_artifacts\t%d\n", triage + 0
                 printf "coverage_artifacts\t%d\n", coverage + 0
                 printf "reachability_artifacts\t%d\n", reachability + 0
                 printf "profdata_artifacts\t%d\n", profdata + 0
@@ -369,7 +345,6 @@ write_summary_tsv() {
         printf 'coverage_enabled\t%s\n' "$RUN_COVERAGE"
         printf 'reachability_enabled\t%s\n' "$RUN_REACHABILITY"
         printf 'map_enabled\t%s\n' "$RUN_MAPS"
-        printf 'triage_enabled\t%s\n' "$RUN_TRIAGE"
         printf 'coverage_jobs\t%s\n' "$JOBS"
         printf 'target_jobs\t%s\n' "$TARGET_JOBS"
         printf 'target_timeout_seconds\t%s\n' "$TARGET_TIMEOUT"
@@ -393,10 +368,8 @@ fi
     echo "- Status JSON: $STATUS_JSON"
     echo "- Target TSV: $TARGETS_TSV"
     echo "- Summary TSV: $SUMMARY_TSV"
-    if [[ "$RUN_MAPS" -eq 0 && "$RUN_TRIAGE" -eq 0 && "$RUN_COVERAGE" -eq 0 ]]; then
+    if [[ "$RUN_MAPS" -eq 0 && "$RUN_COVERAGE" -eq 0 ]]; then
         echo "- Mode: stats-only"
-    elif [[ "$MARKED_ONLY" -eq 1 ]]; then
-        echo "- Mode: marked-only triage"
     fi
     if [[ "$RUN_COVERAGE" -eq 1 ]]; then
         echo "- Coverage build reuse: $([[ "$REUSE_BUILD" -eq 1 ]] && printf 'enabled' || printf 'disabled')"
@@ -414,32 +387,41 @@ fi
         printf "| \`%s\` | %s |\n" "$metric" "$value"
     done
     echo ""
-    echo "| Target | State | Stats | Map | Triage | Coverage | Reachability | Runtime lists | Profdata |"
-    echo "|---|---|---|---|---|---|---|---|---|"
-    tail -n +2 "$TARGETS_TSV" | while IFS=$'\t' read -r target state queue stats map triage coverage reachability static_reachable static_unreachable covered not_covered_reachable covered_unreachable profdata; do
-        runtime_lists=""
-        if [[ -n "$covered" ]]; then
-            runtime_lists+="covered: \`$covered\`"
-        fi
-        if [[ -n "$not_covered_reachable" ]]; then
-            [[ -n "$runtime_lists" ]] && runtime_lists+="<br>"
-            runtime_lists+="not covered reachable: \`$not_covered_reachable\`"
-        fi
-        if [[ -n "$covered_unreachable" ]]; then
-            [[ -n "$runtime_lists" ]] && runtime_lists+="<br>"
-            runtime_lists+="covered unreachable: \`$covered_unreachable\`"
-        fi
-        printf "| \`%s\` | %s | %s | %s | %s | %s | %s | %s | %s |\n" \
-            "$target" "$state" \
-            "$([[ -n "$stats" ]] && printf "\`%s\`" "$stats" || printf '-')" \
-            "$([[ -n "$map" ]] && printf "\`%s\`" "$map" || printf '-')" \
-            "$([[ -n "$triage" ]] && printf "\`%s\`" "$triage" || printf '-')" \
-            "$([[ -n "$coverage" ]] && printf "\`%s\`" "$coverage" || printf '-')" \
-            "$([[ -n "$reachability" ]] && printf "\`%s\`<br>static reachable: \`%s\`<br>static unreachable: \`%s\`" "$reachability" "$static_reachable" "$static_unreachable" || printf '-')" \
-            "$([[ -n "$runtime_lists" ]] && printf '%s' "$runtime_lists" || printf '-')" \
-            "$([[ -n "$profdata" ]] && printf "\`%s\`" "$profdata" || printf '-')"
-    done
+    echo "| Target | State | Stats | Map | Coverage | Reachability | Runtime lists | Profdata |"
+    echo "|---|---|---|---|---|---|---|---|"
+    awk -F '\t' '
+        function cell(value) { return value == "" ? "-" : "`" value "`" }
+        function reachability(value, reachable, unreachable, result) {
+            if (value == "") return "-"
+            result = cell(value)
+            if (reachable != "") result = result "<br>static reachable: " cell(reachable)
+            if (unreachable != "") result = result "<br>static unreachable: " cell(unreachable)
+            return result
+        }
+        function runtime_lists(covered, reachable, unreachable, result) {
+            if (covered != "") result = "covered: " cell(covered)
+            if (reachable != "") {
+                if (result != "") result = result "<br>"
+                result = result "not covered reachable: " cell(reachable)
+            }
+            if (unreachable != "") {
+                if (result != "") result = result "<br>"
+                result = result "covered unreachable: " cell(unreachable)
+            }
+            return result == "" ? "-" : result
+        }
+        NR > 1 {
+            printf "| `%s` | %s | %s | %s | %s | %s | %s | %s |\n",
+                $1, $2, cell($4), cell($5), cell($6),
+                reachability($7, $8, $9), runtime_lists($10, $11, $12), cell($13)
+        }
+    ' "$TARGETS_TSV"
 } > "$INDEX_MD"
+
+if [[ "$target_failures" -ne 0 ]]; then
+    echo "[FAIL] AFL report incomplete; inspect target logs" >&2
+    exit 1
+fi
 
 echo "[OK] AFL report complete"
 echo "     Index:  $INDEX_MD"

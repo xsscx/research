@@ -1049,9 +1049,6 @@ fi
 if [[ -n "$AFL_MIN_LENGTH" || -n "$AFL_MAX_LENGTH" ]]; then
     echo "[*] Gen length: min=${AFL_MIN_LENGTH:-default} max=${AFL_MAX_LENGTH:-default}"
 fi
-if [[ "${AFL_STATSD:-0}" != "0" ]]; then
-    echo "[*] StatsD:     ${AFL_STATSD_HOST:-127.0.0.1}:${AFL_STATSD_PORT:-8125} tags=${AFL_STATSD_TAGS_FLAVOR:-none}"
-fi
 if [[ "$AFL_TESTCACHE_SIZE_VAL" != "0" ]]; then
     echo "[*] Test cache: ${AFL_TESTCACHE_SIZE_VAL} MB"
 fi
