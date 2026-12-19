@@ -38,17 +38,14 @@ vectors and guide patch creation.
    serialized limit; BigTIFF remains usable through the platform file-offset
    limit.
 
-4. **Verify** -- replay through the mandatory hostile-input boundary, for
-   example `.github/scripts/icc-hostile-input-runner.sh --input oom-file
-   --workdir "$PWD" -- cfl/bin/FUZZER -runs=1 @INPUT0@`.
-   Confirm that the oversized allocation disappears, the input is rejected or
-   safely ignored, and representative valid corpus inputs still pass. Record
-   elapsed time, exit status, resource-limit outcome, and exact artifact hashes.
-   The preserved OOM artifact and real fuzzer replay are the decisive check.
+4. **Verify** -- identify the equivalent unpatched iccDEV command-line tool
+   and run it with the preserved input. Confirm the allocation behavior, then
+   provide the literal one-line command with existing file paths, elapsed time,
+   exit status, and raw diagnostic. A fuzzer-only OOM is not a verified CLI
+   reproduction.
 
 5. **Cross-check product tooling** -- identify whether the CLI uses the same
-   allocation path. Run it only through an approved boundary that enforces a
-   virtual-memory limit. A soft CLI parse failure does not clear an allocation
+   allocation path. A soft CLI parse failure does not clear an allocation
    defect when Linux overcommit accepted the request before a later short read.
    Metadata-only tools may not reach a pixel-decoding allocation even when they
    accept the same file.
@@ -63,11 +60,8 @@ vectors and guide patch creation.
 | CLUT grid per dimension | 255   | 8-bit field maximum; total data stays payload-bound |
 | TIFF image/file         | No repository cap | Validate format bounds and stream; resource containment is configured per replay |
 
-The hostile-input runner permits TIFF evidence through the platform signed
-file-offset limit; embedded ICC payloads remain 32-bit serialized values. Set
-explicit `--max-input-bytes` and `--max-output-bytes` values when a smaller
-containment boundary is required. These are replay settings, not parser
-acceptance limits.
+Embedded ICC payloads remain 32-bit serialized values. Resource limits used
+during investigation are replay settings, not parser acceptance limits.
 
 ## Usage
 

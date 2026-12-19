@@ -141,5 +141,4 @@ Before filing any finding:
 - `.github/prompts/upstream-issue-filing.prompt.md` -- Issue format (#795 gold standard)
 - `.github/prompts/iccdev-bisect-reproduction.prompt.md` -- Bisect workflow
 - `.github/prompts/upstream-uio-hunting.prompt.md` -- UIO-specific hunting
-- `docs/pocs/iccdev-poc-techniques.md` -- PoC synthesis techniques
 - `docs/pocs/iccdev-upstream-bug-hunting.md` -- Findings catalog

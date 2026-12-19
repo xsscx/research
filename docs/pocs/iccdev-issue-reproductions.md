@@ -3,6 +3,11 @@
 Proof-of-concept reproduction steps for closed security issues in
 [InternationalColorConsortium/iccDEV](https://github.com/InternationalColorConsortium/iccDEV).
 
+This is a historical archive. Its older stdin-pipe commands are not the
+current maintainer reproduction standard. For a new finding, run an unpatched
+`iccDEV/Build/Tools/` executable with existing input files and report the
+verified literal command, exit status, and raw diagnostic.
+
 Each entry provides the exact commands to reproduce the issue. All commands
 assume iccDEV is built with ASAN+UBSAN (see [build instructions](../iccDEV/shell-helpers/unix.md)).
 

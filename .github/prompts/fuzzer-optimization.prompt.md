@@ -161,8 +161,8 @@ parsing, and bounded direct traversal of nested arrays. Seed it with
 `docs/Testing/json-configs/connect-config-complete.json` and `cfl/seeds-cfg/`,
 and use only `cfl/icc_cfg.dict`. Compare current `CIccCfg*` fields against the
 dictionary and seeds before extending a plateaued run. Treat direct deterministic
-fuzzer failures as library evidence; a CLI reproduction is not mandatory for a
-public config-library defect.
+fuzzer failures as leads; verify a public upstream defect with an unpatched
+iccDEV command-line tool and report the exact literal command and diagnostic.
 
 For AFL tool-level `-cfg` lanes, keep the process working directory in the
 isolated `afl/work/<target>/root` tree. Fuzzed destination fields are target

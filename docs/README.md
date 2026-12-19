@@ -13,7 +13,7 @@ compact map of the major subtrees.
 | `iccDEV/specifications/` | ICC specifications, technotes, overlays, and posters |
 | `icc-format/` | ICC binary format notes and CWE mapping |
 | `afl/` | AFL++ tool-level fuzzing reference |
-| `Testing/CFL_MANUAL_FUZZER_COMMANDS.md` | Per-fuzzer CFL maintainer command one-liners |
+| `Testing/CFL_MANUAL_FUZZER_COMMANDS.md` | Per-fuzzer run commands, not upstream PoCs |
 | `Testing/FUZZ_CFL_INVENTORY.md` | Fuzzing asset map and tracking policy |
 
 ## Research And Evidence
@@ -22,7 +22,7 @@ compact map of the major subtrees.
 |------|---------|
 | `Testing/` | Test scripts, fixtures, and saved reports |
 | `cve/` | Consolidated CVE and GHSA material |
-| `pocs/` | Reproduction notes and exploit techniques |
+| `pocs/` | Historical and current reproduction records |
 | `callgraph/` | Call graph generation notes |
 | `tiffimg/` | TIFF-specific analysis package |
 | `xnuimagefuzzer/` | ICC notes for sibling image-fuzzer work |

@@ -24,6 +24,7 @@ by issues #753, #794, and #795. Zero prose. Structured data only.
 
 ## Maintainer Repro
 Date: <YYYY-MM-DD>
+<verified, literal one-line unpatched iccDEV/Build/Tools/ command with every input path>
 
 ## Bisect
 <full_commit_sha>
@@ -85,6 +86,7 @@ All iccDEV bugs share: AV:L/AC:L/PR:N/UI:R/S:U
 - Zero prose. Only structured sections.
 - One bug per issue.
 - PoC MUST come from xsscx/fuzz corpus (wget in Build section).
-- Trim ASAN: keep SCARINESS + frames #0-#4. Cut shadow byte legend
-  (unless UAF/double-free).
+- Run the exact direct CLI command before reporting it. Do not use a fuzzer,
+  script, pipeline, variable, generated data file, or guessed argument list.
+- Preserve raw sanitizer output and the direct tool exit status.
 - Labels: Triaged, Bisect, ML, SCAP

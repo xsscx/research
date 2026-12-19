@@ -1095,7 +1095,6 @@ def extract_icc_from_tiff(data):
 | Current PAWG and MCP validation | `docs/ICCDEV_UPSTREAM_INTEROP.md` |
 | CFL fuzzer instructions | `.github/instructions/cfl.instructions.md` |
 | CVE report | `docs/cve/iccDEV-CVE-Report.md` |
-| PoC reproduction techniques | `docs/pocs/iccdev-poc-techniques.md` |
 | PoC issue reproductions | `docs/pocs/iccdev-issue-reproductions.md` |
 | TIFF image analysis | `docs/tiffimg/` |
 | Call graph infrastructure | `call-graph/` |

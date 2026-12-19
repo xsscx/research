@@ -134,18 +134,9 @@ and
 The November 12 selector-width follow-up and patch 010 budget correction are
 recorded in
 [`docs/analysis/cfl-roundtrip-calculator-budget-qa-20261112.md`](../../docs/analysis/cfl-roundtrip-calculator-budget-qa-20261112.md).
-The November 11 ToXML spectral-CLUT allocation finding and patch 016 validation
-are recorded in
-[`docs/analysis/cfl-toxml-spectral-clut-oom-qa-20261111.md`](../../docs/analysis/cfl-toxml-spectral-clut-oom-qa-20261111.md).
 The November 12 composite-tag directory-overlap expansion finding and patch 017
 validation are recorded in
 [`docs/analysis/cfl-toxml-composite-directory-qa-20261112.md`](../../docs/analysis/cfl-toxml-composite-directory-qa-20261112.md).
-The November 12 NamedCMM hybrid-chain MSan reproduction and patch 018
-validation are recorded in
-[`docs/analysis/afl-namedcmm-hybrid-chain-msan-qa-20261112.md`](../../docs/analysis/afl-namedcmm-hybrid-chain-msan-qa-20261112.md).
-The November 12 PAWG 13-channel Q3 slow-unit review and no-patch disposition
-are recorded in
-[`docs/analysis/cfl-pawgreport-13-channel-slow-unit-qa-20261112.md`](../../docs/analysis/cfl-pawgreport-13-channel-slow-unit-qa-20261112.md).
 
 Build the LibFuzzer harnesses against patched upstream `master`:
 

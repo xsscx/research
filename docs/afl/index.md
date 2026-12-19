@@ -3,6 +3,11 @@
 `afl/` fuzzes real iccDEV command-line tools with AFL++ instrumentation. This
 complements `cfl/`, which uses LibFuzzer harnesses.
 
+A finding is ready for a maintainer only after a direct unpatched
+`iccDEV/Build/Tools/` command reproduces the same diagnostic. Report the
+verified literal command with full paths, its exit status, and raw output;
+campaign scripts and generated `.cmd` files do not substitute for that PoC.
+
 For multi-VM refresh, rebuild, assignment, and restart commands, see
 [AFL/CFL fleet operations](fleet-operations.md).
 
@@ -30,17 +35,14 @@ policy. Edit `afl/iccapply-args.conf` to change `iccApply*` target argv.
 ./afl/start.sh dump
 ./afl/start.sh toxml --parallel 4
 
-# Select the matching sanitizer binary set at run and replay time.
+# Select the matching sanitizer binary set for a campaign.
 ./afl/start.sh --sanitizer memory dump
 ./afl/start.sh --sanitizer thread --time 60 applyprofiles-row
-./afl/triage.sh --sanitizer memory dump
-./afl/triage.sh --sanitizer thread dump
 
-# Inspect, stop, and triage.
+# Inspect and stop.
 ./afl/status.sh
 ./afl/status.sh --json | jq .
 ./afl/stop.sh dump
-./afl/triage.sh dump
 ```
 
 The tool build requires `pkg-config`; it builds and statically links the pinned
@@ -54,22 +56,8 @@ After triage or a compiler/runtime update, run the bounded deterministic
 `iccapplyprofiles-qa.md`. Their evidence belongs under a native Linux path such
 as `/home/xss/qa`, not the repository or a Windows-mounted `/mnt/*` path.
 
-To preserve actionable replay artifacts for the checked-in iccDEV shell suites,
-mark them during triage:
-
-```bash
-./afl/triage.sh applytolink --mark
-./afl/triage.sh applytolink-cube --mark
-bash .github/scripts/test-iccApplyToLink.sh --quick --asan
-```
-
-`--mark` copies sanitizer, signal, and timeout artifacts into
-`afl/marked/<target>/` only after the selected independent upstream tool
-reproduces the result. For MSan, triage requires the non-AFL unpatched build
-from `./afl/build-iccdev-msan.sh`; it never treats an `afl/bin-msan/` replay as
-independent confirmation. A neighboring `.cmd` file runs the verified upstream
-sanitizer reproducer and prints its exit status. When the confirmation tool
-differs from the triage tool, `.canonical.cmd` records that secondary check.
+For MSan, use an independent unpatched `iccDEV/Build-MSan/Tools/` build. The
+final command must invoke that tool directly with existing file paths.
 `test-iccApplyToLink.sh`
 automatically sweeps `afl/marked/applytolink/` and
 `afl/marked/applytolink-cube/` when those directories exist. Override the sweep
@@ -393,9 +381,9 @@ mutator rather than a shell wrapper around `iccFromXml`.
 
 For direct reproduction, first configure or stage the lane and then run from
 `afl/support/fromxml-includes`; otherwise relative TXT/XML dependencies are not
-visible. Prefer `./afl/triage.sh fromxml-includes`, which does this automatically.
-Its marked `.cmd` files use the same working directory and an absolute artifact
-path. `output/default/queue` is the expected queue for a single instance;
+visible. Use the unpatched `iccFromXml` executable and record the working
+directory with the literal command. `output/default/queue` is the expected
+queue for a single instance;
 parallel runs use `output/main/queue` and `output/secondary_N/queue`.
 
 JSON `-cfg` targets deliberately run from `afl/work/<target>/root`, populated

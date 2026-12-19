@@ -21,10 +21,6 @@ counterparts and must remain synchronized.
 The November 12 selector-width slow-unit follow-up and budget validation are
 recorded in
 [`docs/analysis/cfl-roundtrip-calculator-budget-qa-20261112.md`](../../docs/analysis/cfl-roundtrip-calculator-budget-qa-20261112.md).
-The November 12 NamedCMM hybrid-chain MSan reproduction and patch 018
-validation are recorded in
-[`docs/analysis/afl-namedcmm-hybrid-chain-msan-qa-20261112.md`](../../docs/analysis/afl-namedcmm-hybrid-chain-msan-qa-20261112.md).
-
 The build accepts a patch that is already present in the selected upstream
 branch and reports it as `Already applied`. Any other patch conflict is fatal.
 

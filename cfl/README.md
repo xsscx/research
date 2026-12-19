@@ -531,8 +531,7 @@ Patch 021 gives only the patched CFL PAWG object a 4,194,304-corner Q3 ceiling,
 so 13-channel n-D LUT profiles do not become sanitizer-and-coverage slow units;
 standalone and AFL PAWG builds retain the upstream 8,388,608-corner ceiling.
 
-For maintainer one-liners covering every active fuzzer, including smoke,
-explore, rare-path, and sanitizer reproduction modes, use
+For fuzzer run commands covering smoke, explore, and rare-path modes, use
 `docs/Testing/CFL_MANUAL_FUZZER_COMMANDS.md`.
 
 ### Mounted Storage Run
@@ -557,36 +556,25 @@ needed.
 
 ## Triage Rules
 
-- Replay one artifact under a TSan CFL build with `./cfl/triage.sh --sanitizer
-  thread --seconds 10 FUZZER ARTIFACT`. This is a deterministic harness
-  reproduction, not independent confirmation, so the script refuses `--mark`.
-- Replay one CFL artifact and require confirmation from an independently built,
-  unpatched iccDEV tool with `./cfl/triage.sh --sanitizer memory
-  applynamedcmm /path/to/artifact`. Add `--mark` only after confirmation is
-  wanted under `cfl/marked/`; the generated `.cmd` invokes the command-line
-  tool, never the LibFuzzer harness. The generated `.docker.cmd` uses the
-  published upstream image. Build the independent MSan tools with
-  `./afl/build-iccdev-msan.sh`.
-- Reproduce the named-CMM finding entirely inside the published container with
-  `./cfl/reproduce-applynamedcmm-msan-docker.sh /path/to/profile.icc`. The
-  wrapper uses the [published iccDEV package](https://github.com/InternationalColorConsortium/iccDEV/pkgs/container/iccdev/1290825757?tag=latest)
-  and pins image digest
-  `sha256:0504c43e0204e36aa36377fceee1de9c5f49468d578202c388525c75d42da079`
-  (iccDEV `da7e075`), disables networking, mounts the input read-only, relaxes
-  seccomp only for MSan shadow mapping, builds the unpatched command-line tool,
-  verifies the expected signature and tool `EXIT=134`, then returns 86 to mark
-  a confirmed MSan reproduction.
-- A finding is actionable only after reproducing against the intended baseline.
+- Treat fuzzer output as a lead. Reproduce the same sanitizer finding with an
+  unpatched executable under `iccDEV/Build/Tools/` before reporting it as an
+  upstream command-line defect.
+- Derive the source data space, profile sequence, transform direction, and
+  intent from the harness and artifact. Run the exact command-line tool with
+  existing input files. A command that exits cleanly or fails to reach the
+  reported sanitizer frame is not a reproduction.
+- Report the verified command as one literal line with the executable path and
+  every input path written out. Do not replace arguments with variables, pipes,
+  generated data, or replay wrappers. Include the tool exit and raw diagnostic.
 - Bundled LibFuzzer inputs are canonical CFL artifacts. Treat unbundled ICC,
   TIFF, XML, or control files as derived triage views only.
 - Do not promote ICC-like CFL artifacts by `acsp` magic alone. Compound inputs
   often contain a prefix-valid ICC blob plus control bytes or another payload.
 - Do not create an upstream/bisect report unless iccDEV command-line tooling has
   a one-line reproducer for a maintainer-actionable crash or finding.
-- Rebuild address-sanitizer targets and replay every `leak-*` artifact through
-  `.github/scripts/icc-hostile-input-runner.sh --detect-leaks 1`. A clean run
-  with leak detection disabled is inconclusive; fix and verify the ownership
-  defect rather than suppressing it.
+- For a `leak-*` artifact, keep leak detection enabled when replaying the
+  unpatched command-line tool. A clean run with leak detection disabled is
+  inconclusive.
 - Record the exact build mode, patch set, input path, command line, and
   sanitizer summary before promoting a fixture.
 - Keep one-off counts and dated outcomes in reports, not in this README.
@@ -596,7 +584,7 @@ needed.
 | Doc | Use |
 |-----|-----|
 | `cfl/patches/README.md` | Optional local patch inventory |
-| `docs/Testing/CFL_MANUAL_FUZZER_COMMANDS.md` | Per-fuzzer maintainer one-liners |
+| `docs/Testing/CFL_MANUAL_FUZZER_COMMANDS.md` | Per-fuzzer run commands |
 | `docs/afl/index.md` | AFL++ tool-level fuzzing |
 | `docs/Testing/FUZZ_CFL_INVENTORY.md` | Fuzzing asset and tracking policy |
 | `.github/instructions/cfl.instructions.md` | Agent maintenance rules for this path |

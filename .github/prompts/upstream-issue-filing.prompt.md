@@ -91,6 +91,11 @@ generated outputs. State whether each result extends the existing defect or is
 an independent bug that should use a separate commit or issue. Do not add CWE,
 CVSS, CPE, or sanitizer claims without demonstrated security impact.
 
+The maintainer reproduction must be the exact unpatched
+`iccDEV/Build/Tools/` command that produced the diagnostic, with every input
+path written out. Do not present a fuzzer command, script, pipe, shell
+variable, or generated input file as that reproduction.
+
 ### Title
 ```
 Bisect: <sha7> <type>

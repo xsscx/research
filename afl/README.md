@@ -3,6 +3,11 @@
 `afl/` runs AFL++ against real iccDEV command-line tools. It complements `cfl/`,
 which fuzzes library-level harnesses with LibFuzzer.
 
+For a defect report, run an unpatched `iccDEV/Build/Tools/` executable with the
+saved artifact and report the verified, literal one-line command, exit status,
+and raw diagnostic. AFL scripts and generated `.cmd` files are campaign
+utilities, not maintainer reproductions.
+
 Use `afl/targets.sh` as the source of truth for available targets and seed
 policy. The editable argv source for every `iccApply*` target and
 `iccBenchApply` is
@@ -100,13 +105,10 @@ expected runtime handler before reporting success. Runtime options shared by
 fuzzing, mapping, minimization, seed validation, and triage live in
 `afl/sanitizer-env.sh`.
 
-When an `iccApplyToLink` AFL artifact remains actionable under canonical
-iccDEV replay, mark it for the project tool suite with
-`./afl/triage.sh applytolink --mark` or
-`./afl/triage.sh applytolink-cube --mark`. The marker copy lands under
-`afl/marked/<target>/` next to a `.cmd` file containing the exact replay
-command, and `.github/scripts/test-iccApplyToLink.sh` sweeps those marked
-inputs when present.
+For an `iccApplyToLink` finding, derive the exact profile sequence and intent
+from `afl/targets.sh`, then reproduce with the unpatched
+`iccDEV/Build/Tools/IccApplyToLink/iccApplyToLink` executable. Keep the raw
+diagnostic and tool exit alongside the literal command.
 
 Build the isolated AFL iccDEV checkout with comparison-guided variants when a
 campaign plateaus on parser-heavy paths:

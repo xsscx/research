@@ -102,14 +102,14 @@ cd cfl && ./build.sh --refresh-iccdev
   use LibFuzzer's sanitizer-coverage counters for that lane.
 - Address builds run with leak detection on by default in the launcher,
   per-target options, and `cfl_asan_options`. For every `leak-*` artifact,
-  rebuild the target and replay it through
-  `.github/scripts/icc-hostile-input-runner.sh --detect-leaks 1`; diagnose,
-  analyze, report, fix, rebuild, and verify the leak. A leak-off clean run is
-  inconclusive. Use `--detect-leaks 0` only for an explicitly documented
-  throughput comparison, never for leak triage or fix verification.
+  identify a matching unpatched `iccDEV/Build/Tools/` command and replay with
+  leak detection enabled. Report its literal one-line command, exit status,
+  and unsuppressed diagnostic. A leak-off clean run is inconclusive.
 - `icc_applynamedcmm_fuzzer` consumes pure raw ICC files. Do not add a control
-  prefix, suffix, or reserved-byte selector. Run
-  `.github/scripts/validate-cfl-applynamedcmm.sh --replay` after building.
+  prefix, suffix, or reserved-byte selector. Its transform matrix includes a
+  same-profile chain; a one-profile CLI invocation may miss the failing path.
+  Match the artifact's color space and the harness transform sequence when
+  constructing a direct iccDEV command.
 - `icc_connect_fuzzer` reads the declared ICC size and accepts only an
   optional four-byte control trailer after that payload. A raw ICC seed must
   remain intact.
@@ -128,9 +128,9 @@ cd cfl && ./build.sh --refresh-iccdev
   Exercise reset and non-reset parsing and bounded later array elements without
   opening paths named by the input. Run
   `.github/scripts/validate-afl-cfl-config-alignment.sh` after changes.
-- A deterministic `icc_cfg_fuzzer -runs=1` sanitizer, undefined-behavior,
-  assertion, or semantic failure is direct library-defect evidence. A matching
-  command-line reproduction is optional corroboration, not a prerequisite.
+- A deterministic `icc_cfg_fuzzer -runs=1` finding is a lead. Confirm an
+  upstream CLI claim with an unpatched `iccDEV/Build/Tools/` executable and
+  report the exact literal command, exit, and diagnostic.
 - Every active C/C++ harness source must carry a complete redistribution and
   warranty-disclaimer license block.
 - `fuzz-local.sh` installs `cfl/seeds-applynamedcmm/` into the NamedCmm runtime

@@ -174,37 +174,20 @@ validate with the preserved real AFL artifact and existing replay helpers.
 
 ## Triage Rule
 
-An AFL crash is actionable only after replay against the intended upstream
-reference build under ASAN/UBSAN. Record the exact tool path, input path,
-arguments, sanitizer options, exit code, and summary.
-
-Use `afl/triage.sh`; address-sanitizer triage selects the canonical build by
-default, and plain hangs require two consecutive timeouts. Set
-`AFL_TRIAGE_CANONICAL_BUILD=0` only when deliberately checking the local AFL
-patch stack after canonical triage.
-
-For a one-off direct replay, use:
-
-```bash
-ASAN_OPTIONS=detect_leaks=0,halt_on_error=1,abort_on_error=1 \
-UBSAN_OPTIONS=halt_on_error=1,print_stacktrace=1 \
-LD_LIBRARY_PATH=iccDEV/Build/IccProfLib:iccDEV/Build/IccXML \
-  timeout 30 iccDEV/Build/Tools/IccDumpProfile/iccDumpProfile \
-  path/to/input.icc ALL
-```
-
-Adjust the tool and arguments to match the AFL target.
+An AFL crash is actionable as an upstream CLI finding only after the same
+diagnostic reproduces with an unpatched `iccDEV/Build/Tools/` executable.
+Derive its arguments and working directory from `afl/targets.sh`, then run
+the direct command. Report one literal command line with the full executable
+and input paths, exit status, and raw diagnostic. An AFL triage summary or a
+generated `.cmd` file is not a maintainer reproduction.
 
 The broad `dump` and `dump-diag` lanes use verbosity 75 so they describe all
 tags without exhaustively formatting attacker-sized CLUT cells. The focused
 `dump-read` lane retains verbosity 100 with an 8 KiB seed ceiling for full-cell
 coverage.
 
-For bounded `iccApplyProfiles` sanitizer, Memcheck, or Helgrind validation, use
-the checked-in scripts under `.github/ci/quality-assurance/scripts/`. Keep
-their output in a native Linux filesystem such as `/home/xss/qa`; do not run
-the measured workload from `/mnt/c` or `/mnt/e`. Valgrind requires a separate
-non-sanitized debug build and must never wrap an ASAN/UBSAN binary.
+Valgrind requires a separate non-sanitized debug build and must never wrap an
+ASAN/UBSAN binary.
 
 ## Corpus Minimization
 

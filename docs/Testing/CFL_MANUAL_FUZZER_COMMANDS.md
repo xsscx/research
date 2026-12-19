@@ -1,8 +1,6 @@
 # CFL Manual Fuzzer Command Runbook
 
-Last updated: 2026-12-08
-
-This runbook gives maintainers copy-paste one-liners for manually exercising
+This runbook gives operator commands for manually exercising
 each CFL LibFuzzer harness from the repository root. Use it after rebuilding
 `cfl/` with the intended baseline:
 
@@ -10,9 +8,12 @@ each CFL LibFuzzer harness from the repository root. Use it after rebuilding
 cd cfl && ./build.sh
 ```
 
-The active fuzzer list comes from `cfl/fuzzers.sh`. The examples below use
-checked-in corpus directories, dictionaries, and per-fuzzer option values from
-the current WSL-2 baseline.
+The active fuzzer list comes from `cfl/fuzzers.sh`. The commands below exercise
+fuzzers; they are not upstream defect reproductions. For a report, run the
+equivalent unpatched `iccDEV/Build/Tools/` executable with real input files and
+provide its verified, literal one-line command, exit status, and diagnostic.
+Do not substitute a fuzzer replay, wrapper, pipe, variable, or generated data
+file for the maintainer command.
 
 ## Common Presets
 
@@ -34,6 +35,7 @@ Command modes:
 | Smoke | Fast maintainer start check through `fuzz-local.sh` | `cd cfl && ./fuzz-local.sh -t 30 -w 1 <alias>` |
 | Explore | Longer coverage-guided run with value profiling | direct fuzzer, dictionary, corpus, 10 minutes |
 | Rare | Larger inputs or focused flags to shake out slow branches | representative large corpus plus `-entropic=1`, `-reduce_inputs=0` |
+| Harness replay | Recheck a fuzzer finding before deriving a CLI command | direct fuzzer with `-runs=1` or `-minimize_crash=1 <artifact>` |
 
 For ICC and JSON/XML conversion lanes, the checked-in `max_len=0` is resolved
 by `fuzz-local.sh` and `start.sh` to the largest corpus-file size. Seed
@@ -41,7 +43,6 @@ representative large inputs rather than imposing a repository ceiling; RSS and
 per-input timeout limits still bound resource use. For a direct binary command,
 replace `-max_len=0` with the largest corpus or artifact size because LibFuzzer
 itself may otherwise fall back to 1 MiB.
-| Exploit repro | Deterministic sanitizer reproduction/minimization of a finding | direct fuzzer with `-runs=1` or `-minimize_crash=1 <artifact>` |
 
 Use `LLVM_PROFILE_FILE=/dev/null` unless you are collecting coverage. For
 coverage runs, set `LLVM_PROFILE_FILE="$CFL_PROFRAW/<fuzzer>_%m_%p.profraw"`.
@@ -256,7 +257,7 @@ ASAN_OPTIONS="$CFL_ASAN" LLVM_PROFILE_FILE=/dev/null cfl/bin/icc_roundtrip_fuzze
 
 Patched CFL uses a 17-point sampling grid for round-trip and PRMG path coverage.
 The unpatched comparison remains buildable and `iccRoundTrip` keeps its full
-production default. Cross-check the tool with:
+production default. Investigate the tool directly with:
 
 ```bash
 iccRoundTrip <artifact> 1 0
@@ -265,10 +266,9 @@ iccRoundTrip <artifact> 1 0
 ### `icc_specsep_fuzzer`
 
 SpecSep streams checked rows and adaptive strips without a repository image
-size cap. Use `icc-hostile-input-runner.sh` for finding replay; its TIFF/ICC
-defaults follow the platform file-offset limit, while embedded ICC payloads
-remain 32-bit serialized values. Explicit `--max-input-bytes` and
-`--max-output-bytes` values can select a smaller replay boundary.
+size cap. For a finding, derive and verify a direct unpatched
+`iccDEV/Build/Tools/IccSpecSepToTiff/iccSpecSepToTiff` command. Embedded ICC
+payloads remain 32-bit serialized values.
 
 ```bash
 cd cfl && ./fuzz-local.sh -t 30 -w 1 specsep
