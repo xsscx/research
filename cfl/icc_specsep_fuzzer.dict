@@ -1,0 +1,227 @@
+# Focused TIFF, SSP3, and ICC tokens for icc_specsep_fuzzer.
+# Raw TIFF seeds enter native split; SSP3 bundles enter assembly and then split.
+# Reference: TIFF 6.0 Specification and ICC.1:2022.
+
+# Length-delimited SpecSep bundle magic and output-mode flags
+"SSP3"
+ssp3_none="SSP3\x00"
+ssp3_compress="SSP3\x01"
+ssp3_separate="SSP3\x02"
+ssp3_tiles="SSP3\x04"
+ssp3_bigtiff="SSP3\x08"
+ssp3_all_modes="SSP3\x0f"
+
+# TIFF byte order marks
+"II"
+"MM"
+"II\x2a\x00"
+"MM\x00\x2a"
+"II+"
+"MM\x00+"
+
+# TIFF magic numbers
+"\x2a\x00"
+"\x00\x2a"
+"\x2b\x00"
+"\x00\x2b"
+
+# TIFF tags - Essential baseline
+"\xfe\x00"
+"\xff\x00"
+"\x00\x01"
+"\x01\x01"
+"\x02\x01"
+"\x03\x01"
+"\x06\x01"
+"\x11\x01"
+"\x15\x01"
+"\x16\x01"
+"\x17\x01"
+"\x1a\x01"
+"\x1b\x01"
+"\x1c\x01"
+"\x28\x01"
+
+# ICC Profile tag - CRITICAL for fuzzing
+"\x73\x87"
+"I\x87\x73"
+"MM\x87\x73"
+
+# Color-related TIFF tags
+"\x40\x01"
+"\x41\x01"
+"\x42\x01"
+"\x43\x01"
+"\x44\x01"
+"\x45\x01"
+"\x52\x01"
+"\x53\x01"
+
+# TIFF field types
+"\x01\x00"
+"\x02\x00"
+"\x03\x00"
+"\x04\x00"
+"\x05\x00"
+"\x06\x00"
+"\x07\x00"
+"\x08\x00"
+"\x09\x00"
+"\x0a\x00"
+"\x0b\x00"
+"\x0c\x00"
+
+# TIFF PackBits compression value
+"\x05\x80"
+
+# Split-relevant sample counts and bit depths in IFD value fields
+"\x03\x00\x00\x00"
+"\x08\x00\x00\x00"
+"\x10\x00\x00\x00"
+"\x00\x01\x00\x00"
+
+# Photometric interpretation
+"\x00\x00"
+
+# ICC header signatures
+"acsp"
+"scnr"
+"mntr"
+"prtr"
+"link"
+"spac"
+"abst"
+"nmcl"
+
+# ICC color spaces
+"XYZ "
+"Lab "
+"Luv "
+"YCbr"
+"Yxy "
+"RGB "
+"GRAY"
+"HSV "
+"HLS "
+"CMYK"
+"CMY "
+
+# ICC tag signatures
+"A2B0"
+"A2B1"
+"A2B2"
+"B2A0"
+"B2A1"
+"B2A2"
+"gamt"
+"kTRC"
+"bTRC"
+"gTRC"
+"rTRC"
+"bXYZ"
+"gXYZ"
+"rXYZ"
+"wtpt"
+"cprt"
+"desc"
+"dmnd"
+"dmdd"
+"vued"
+"view"
+"lumi"
+"meas"
+"tech"
+"chad"
+"chrm"
+"clro"
+"clrt"
+"pseq"
+"psd0"
+"psd1"
+"psd2"
+"psd3"
+
+# ICC tag types
+"sf32"
+"curv"
+"para"
+"text"
+"sig "
+"mft1"
+"mft2"
+"mluc"
+"ncl2"
+"dict"
+"mAB "
+"mBA "
+"mpet"
+
+# Embedded V5 profile
+"icc5"
+
+# Spectral ICC tags
+"svcn"
+"pcc0"
+"c2sp"
+"sp2c"
+
+# Common byte patterns
+"\x00\x00\x00\x00"
+"\xff\xff\xff\xff"
+"\x01\x00\x00\x00"
+"\x00\x00\x00\x01"
+
+# IFD markers
+"\x08\x00\x00\x00"
+
+# Complete TIFF headers
+"II*\x00\x08\x00\x00\x00"
+"MM\x00*\x00\x00\x00\x08"
+"II+\x00\x08\x00\x00\x00\x10\x00\x00\x00\x00\x00\x00\x00"
+
+# Common offsets
+"\x10\x00"
+"\x20\x00"
+"\x40\x00"
+"\x80\x00"
+"\x00\x02"
+"\x00\x04"
+
+# Boundary values
+"\x00"
+"\xff"
+"\x7f"
+"\x80"
+
+# Common counts
+"\x01"
+"\x03"
+"\x04"
+"\x10"
+
+# TIFF ICC profile tag entry
+"\x73\x87\x07\x00"
+
+# Little-endian IFD entries for the split layout checks. PlanarConfig is
+# tag 284 (0x011c); RowsPerStrip is tag 278 (0x0116).
+planar_contig="\x1c\x01\x03\x00\x01\x00\x00\x00\x01\x00\x00\x00"
+planar_separate="\x1c\x01\x03\x00\x01\x00\x00\x00\x02\x00\x00\x00"
+photo_minisblack="\x06\x01\x03\x00\x01\x00\x00\x00\x01\x00\x00\x00"
+photo_miniswhite="\x06\x01\x03\x00\x01\x00\x00\x00\x00\x00\x00\x00"
+sample_uint="\x53\x01\x03\x00\x01\x00\x00\x00\x01\x00\x00\x00"
+sample_float="\x53\x01\x03\x00\x01\x00\x00\x00\x03\x00\x00\x00"
+bps_8="\x02\x01\x03\x00\x01\x00\x00\x00\x08\x00\x00\x00"
+bps_16="\x02\x01\x03\x00\x01\x00\x00\x00\x10\x00\x00\x00"
+samples_3="\x15\x01\x03\x00\x01\x00\x00\x00\x03\x00\x00\x00"
+compress_none="\x03\x01\x03\x00\x01\x00\x00\x00\x01\x00\x00\x00"
+compress_lzw="\x03\x01\x03\x00\x01\x00\x00\x00\x05\x00\x00\x00"
+compress_deflate="\x03\x01\x03\x00\x01\x00\x00\x00\x08\x00\x00\x00"
+orientation_top_left="\x12\x01\x03\x00\x01\x00\x00\x00\x01\x00\x00\x00"
+rows_per_strip_4="\x16\x01\x04\x00\x01\x00\x00\x00\x04\x00\x00\x00"
+tile_width_16="\x42\x01\x04\x00\x01\x00\x00\x00\x10\x00\x00\x00"
+tile_length_16="\x43\x01\x04\x00\x01\x00\x00\x00\x10\x00\x00\x00"
+
+# Size patterns
+"\x00\x00\x01\x00"
+"\x00\x01\x00\x00"
+"\x00\x10\x00\x00"

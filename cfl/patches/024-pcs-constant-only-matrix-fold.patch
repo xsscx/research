@@ -1,0 +1,13 @@
+diff --git a/IccProfLib/IccCmm.cpp b/IccProfLib/IccCmm.cpp
+--- a/IccProfLib/IccCmm.cpp
++++ b/IccProfLib/IccCmm.cpp
+@@ -5685,5 +5685,7 @@ CIccMpeMatrix *CIccPcsStepMpe::GetMatrix() const
+       CIccMpeMatrix *pMtx = (CIccMpeMatrix*)pElem;
+ 
+-      //Should not apply any constants
+-      if (!pMtx->GetConstants() || !pMtx->GetApplyConstants())
++      // A constants-only matrix has no coefficients to fold into a PCS scale.
++      // Keep it as an MPE step even when its constants are all zero.
++      if (pMtx->GetMatrix() &&
++          (!pMtx->GetConstants() || !pMtx->GetApplyConstants()))
+         return pMtx;

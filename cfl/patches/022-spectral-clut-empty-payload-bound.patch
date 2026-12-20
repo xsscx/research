@@ -1,0 +1,13 @@
+diff --git a/IccProfLib/IccMpeSpectral.cpp b/IccProfLib/IccMpeSpectral.cpp
+--- a/IccProfLib/IccMpeSpectral.cpp
++++ b/IccProfLib/IccMpeSpectral.cpp
+@@ -1023,5 +1023,8 @@ bool CIccMpeSpectralCLUT::Read(icUInt32Number size, CIccIO *pIO)
+     sizeof(icUInt16Number) +
+     16 * sizeof(icUInt8Number);
+ 
+-  if (headerSize > size)
++  // A serialized spectral CLUT requires sample data after its header.  An
++  // empty payload would pass zero to CIccCLUT::Init(), where zero deliberately
++  // means that programmatic construction has no serialized-size bound.
++  if (headerSize >= size)
+     return false;
