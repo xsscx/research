@@ -11,7 +11,7 @@ historical analyzer identifiers or totals.
 |----------|---------|-------|
 | **ICC.1-2022-05.pdf** | v4.4 (126 pages) | Main profile specification - header layout, tag table, required tags, data types, PCS |
 | [HDR ColorSpace Profiles amendment](ICC.1_amendment_HDR_Profiles.pdf) | ICC.1:2022 amendment approved 2026-12-03 | Defines the HDR ColorSpace sub-class, CICP requirements, and SDR fallback transforms. [ICC original](https://media.color.org/ICC.1_amendment_HDR_Profiles.pdf) |
-| **ICC.2-2023.pdf** | v5.1 (iccMAX) | Extended profile specification - spectral PCS, MPE, calculator elements |
+| **ICC.2-2023.pdf** | iccMAX profile version 5.0.0.0 (`05000000h`, clause 7.2.6) | Extended profile specification - spectral PCS, MPE, calculator elements |
 | [Headroom Adaptive Gain Curve](icc1_amendment_headroom_adaptive_gain_curve.pdf) | ICC.1:2022 amendment approved 2026-10-19 | Replaces the April 2025 Adaptive Gain Curve amendment. [ICC amendment index](https://www.color.org/v4spec/) |
 | [CICP type update](icc1_amendment_cicptype.pdf) | ICC.1:2022 amendment approved 2026-10-19 | Optional chromaticity data for the CICP type. [ICC original](https://media.color.org/icc1_amendment_cicptype.pdf) |
 | [Extended Device Colour Space](extendedDeviceColorSpace-amendment.pdf) | ICC.2:2023 amendment approved 2025-10-30 | Adds spectral device-space signatures, spectral range and source-side connection conditions for Abstract profiles. [ICC original](https://archive.color.org/iccmax/download/extendedDeviceColorSpace-amendment.pdf) |
