@@ -447,6 +447,8 @@ configure_build_install nlohmann-json \
     -DJSON_BuildTests=OFF \
     -DJSON_Install=ON \
     -DJSON_MultipleHeaders=ON
+install -Dm0644 "$SOURCE_DIR/nlohmann-json/LICENSE.MIT" \
+    "$PREFIX/share/licenses/nlohmann_json/LICENSE.MIT"
 
     archives=(libz.a libjpeg.a libpng.a libtiff.a libxml2.a libheif.a)
 else
