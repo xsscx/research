@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" href="data:,">
     <title>UA -- User Agent Image &amp; ICC Profile Fuzzer Harness V3</title>
     <style>
         :root {
@@ -38,6 +39,9 @@
         #header input[type=number] { width: 64px; }
         #stats { display: flex; flex-wrap: wrap; gap: 8px 12px; margin-left: auto; font-size: 12px; color: var(--muted); }
         #stats > div { white-space: nowrap; }
+        #run-status { flex: 1 0 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: 4px; background: #eff6ff; color: var(--text); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+        #run-status[data-state=unsupported], #run-status[data-state=empty], #run-status[data-state=stopped] { background: #fffbeb; color: var(--warning); }
+        #run-status[data-state=failed] { background: #fef2f2; color: var(--danger); }
         #stats b { color: var(--accent); }
         #stats .err b, #s-crash { color: var(--danger); }
         #stats .icc b { color: var(--purple); }
@@ -84,6 +88,7 @@
         .tab { background: var(--panel); color: var(--muted); border: 1px solid var(--border); padding: 6px 10px; cursor: pointer; font-family: inherit; font-size: 12px; border-radius: 4px; }
         .tab.active { background: #dbeafe; color: var(--accent); border-color: var(--accent); }
         .tab:hover:not(.active) { background: #e2e8f0; color: var(--text); }
+        .tab:disabled { cursor: not-allowed; opacity: 0.65; }
         #css-profile-zone, #stress-zone, #filter-zone { display: none; min-width: 0; min-height: 0; padding: 16px; overflow: auto; background: var(--surface); overflow-wrap: anywhere; }
         #css-profile-zone h3, #stress-zone h3, #filter-zone h3 { margin-bottom: 8px; }
         #css-profile-zone h3 { color: var(--purple); }
@@ -95,11 +100,13 @@
         .cp-swatch { display: inline-block; width: 40px; height: 20px; border: 1px solid #64748b; margin: 0 4px; vertical-align: middle; }
         .stress-gauge { display: inline-block; width: 80px; height: 12px; background: #e2e8f0; border-radius: 6px; overflow: hidden; vertical-align: middle; margin: 0 4px; }
         .stress-fill { height: 100%; background: var(--danger); width: 0%; transition: width 0.2s; }
+        #filter-grid { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px; min-height: 88px; overflow: hidden; isolation: isolate; }
         .filter-frame { border: 1px solid var(--border); border-radius: 4px; margin: 4px; display: inline-block; }
         @media (max-width: 1000px) {
+            body { height: auto; min-height: 100vh; min-height: 100dvh; grid-template-rows: auto 4px auto; }
             #header { padding: 10px; }
             #stats { margin-left: 0; width: 100%; }
-            #main { display: flex; flex-direction: column; overflow: auto; }
+            #main { display: flex; flex-direction: column; overflow: visible; }
             #render { flex: none; height: 45vh; min-height: 280px; }
             #css-profile-zone, #stress-zone, #filter-zone { flex: none; min-height: 300px; max-height: 70vh; }
             #sidebar, #findings { flex: none; height: 320px; border-left: none; border-top: 1px solid var(--border); }
@@ -110,11 +117,11 @@
 
 <div id="header">
     <h1>UA Fuzzer V3</h1>
-    <div id="mode-tabs">
-        <div class="tab active" data-mode="fuzz">Image/ICC</div>
-        <div class="tab" data-mode="cssprofile">CSS Profile</div>
-        <div class="tab" data-mode="stress">Memory Stress</div>
-        <div class="tab" data-mode="filter">CSS Filter</div>
+    <div id="mode-tabs" role="group" aria-label="Mode">
+        <button type="button" class="tab active" data-mode="fuzz" aria-pressed="true">Image/ICC</button>
+        <button type="button" class="tab" data-mode="cssprofile" aria-pressed="false">CSS Profile</button>
+        <button type="button" class="tab" data-mode="stress" aria-pressed="false">Memory Stress</button>
+        <button type="button" class="tab" data-mode="filter" aria-pressed="false">CSS Filter</button>
     </div>
     <button class="btn" id="btn-start">Start</button>
     <button class="btn stop" id="btn-stop" disabled>Stop</button>
@@ -159,6 +166,7 @@
         <div class="elapsed"><b id="s-elapsed">0:00</b></div>
         <div><b id="s-idx">0</b>/<b id="s-tot">0</b></div>
     </div>
+    <div id="run-status" role="status" aria-live="polite">Loading manifest...</div>
 </div>
 <div id="progress"><div id="progress-fill"></div></div>
 
@@ -205,7 +213,7 @@
             <label>Variants per image:</label>
             <input type="number" id="filter-variants" value="8" min="1" max="50" step="1">
         </div>
-        <div id="filter-grid" style="display:flex;flex-wrap:wrap;gap:4px"></div>
+        <div id="filter-grid"></div>
         <div id="filter-status"></div>
     </div>
     <div id="sidebar">
@@ -224,12 +232,12 @@
     </div>
 </div>
 
-<div id="summary-modal">
+<div id="summary-modal" role="dialog" aria-modal="true" aria-labelledby="summary-title">
     <div id="summary-box">
-        <h2>Fuzzing Summary</h2>
+        <h2 id="summary-title">Fuzzing Summary</h2>
         <div id="summary-content"></div>
         <br>
-        <button class="btn" onclick="document.getElementById('summary-modal').classList.remove('active')">Close</button>
+        <button class="btn" id="btn-close-summary" type="button">Close</button>
     </div>
 </div>
 
@@ -240,8 +248,10 @@ const $ = id => document.getElementById(id);
 const $log = $('log'), $fl = $('find-list'), $render = $('render');
 const $icc = $('icc-info'), $fb = $('file-bar'), $pf = $('progress-fill');
 const MAX_LOG = 5000, IO_TIMEOUT = 10000, WORKER_TIMEOUT = 15000;
+const MODE_NAMES = { fuzz: 'Image/ICC', cssprofile: 'CSS Profile', stress: 'Memory Stress', filter: 'CSS Filter' };
 let manifest = null, filtered = [], idx = 0, running = false, activeMode = 'fuzz';
 let currentRun = null, runSequence = 0, elapsedTimer = null, logN = 0;
+let summaryPreviousFocus = null;
 let findings = [], perFormat = Object.create(null), perSeverity = {};
 function emptyStats() {
     return { done: 0, err: 0, skipped: 0, cancelled: 0, icc: 0,
@@ -330,6 +340,24 @@ function fmtElapsed(ms) {
     const seconds = Math.floor(ms / 1000);
     return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
 }
+function modeFiles(mode = activeMode) {
+    return mode === 'fuzz' ? filtered : filtered.filter(file => file.type === (mode === 'filter' ? 'image' : 'icc'));
+}
+function selectionTotal() {
+    return modeFiles().length * (activeMode === 'filter' ? inputNumber('filter-variants', 8) : 1);
+}
+function setStatus(message, state = 'ready') {
+    $('run-status').textContent = message;
+    $('run-status').dataset.state = state;
+}
+function selectionStatus() {
+    const count = modeFiles().length;
+    const required = activeMode === 'filter' ? 'image' : activeMode === 'fuzz' ? 'corpus' : 'ICC';
+    const message = count ? 'Ready: ' + count + ' ' + required + ' inputs selected. Press Start ' + MODE_NAMES[activeMode] + '.' :
+        'No matching ' + required + ' inputs. Change Type or Path before starting ' + MODE_NAMES[activeMode] + '.';
+    setStatus(message, count ? 'ready' : 'empty');
+    $fb.textContent = message;
+}
 function updStats() {
     $('s-done').textContent = S.done;
     $('s-err').textContent = S.err;
@@ -337,22 +365,30 @@ function updStats() {
     $('s-crash').textContent = S.exceptions;
     $('s-cwe').textContent = findings.length;
     $('s-idx').textContent = S.done + S.err + S.skipped + S.cancelled;
-    const total = currentRun ? currentRun.total : filtered.length;
+    const total = currentRun ? currentRun.total : selectionTotal();
     $('s-tot').textContent = total;
     $('s-rate').textContent = elapsed() > 0 ? (S.done / (elapsed() / 1000)).toFixed(1) : '0';
     $('s-elapsed').textContent = fmtElapsed(elapsed());
     $pf.style.width = (total ? (S.done + S.err + S.skipped + S.cancelled) / total * 100 : 0).toFixed(1) + '%';
 }
 function setControls(busy) {
-    $('btn-start').disabled = busy || !manifest;
+    const unavailable = busy || !manifest;
+    $('btn-start').disabled = unavailable || !modeFiles().length;
+    $('btn-start').textContent = 'Start ' + MODE_NAMES[activeMode];
     $('btn-stop').disabled = !busy;
-    $('btn-shuffle').disabled = busy;
-    $('filt').disabled = busy;
-    $('path-filter').disabled = busy;
-    document.querySelectorAll('input[type=number]').forEach(input => { input.disabled = busy; });
+    $('btn-shuffle').disabled = unavailable;
+    $('filt').disabled = unavailable;
+    $('path-filter').disabled = unavailable;
+    document.querySelectorAll('.tab').forEach(tab => { tab.disabled = unavailable; });
+    document.querySelectorAll('input[type=number]').forEach(input => { input.disabled = unavailable; });
 }
 function beginRun(mode, files, multiplier = 1, config = {}) {
     if (running || !manifest) return null;
+    if (!files.length) {
+        selectionStatus();
+        log('w', 'No eligible inputs for ' + MODE_NAMES[mode]);
+        return null;
+    }
     const run = { id: ++runSequence, mode, state: 'running', files: files.slice(), total: files.length * multiplier,
         controller: new AbortController(), cleanups: new Set(), pending: new Set(),
         extensions: new Map(files.map(file => [file.path, file.ext || ''])),
@@ -368,16 +404,17 @@ function beginRun(mode, files, multiplier = 1, config = {}) {
     $fl.textContent = ''; $('f-cnt').textContent = '0'; $icc.style.display = 'none';
     $('summary-modal').classList.remove('active');
     setControls(true);
+    setStatus('Running ' + MODE_NAMES[mode] + ': ' + run.total + ' work items.', 'running');
     elapsedTimer = setInterval(updStats, 1000);
     updStats();
     log('i', 'START run=' + run.id + ' mode=' + mode + ' work_items=' + run.total +
         ' workers=' + run.config.workers + ' batch=' + run.config.batch);
     return run;
 }
-function closeRun(run, complete) {
+function closeRun(run, complete, state = complete ? 'complete' : 'stopped', detail = '') {
     if (!active(run)) return;
     running = false;
-    run.state = complete ? 'complete' : 'stopped';
+    run.state = state;
     S.endedAt = Date.now();
     if (!complete) {
         for (const task of run.pending) {
@@ -398,7 +435,14 @@ function closeRun(run, complete) {
     setControls(false);
     updStats();
     try { sessionStorage.removeItem('ua-last-operation'); } catch (_) {}
-    log(complete ? 'i' : 'w', (complete ? 'COMPLETE' : 'STOPPED') + ' run=' + run.id +
+    const outcome = detail || MODE_NAMES[run.mode] + ' ' + state + ': ' + S.done + ' successful, ' +
+        S.err + ' failed, ' + S.skipped + ' skipped, ' + S.cancelled + ' cancelled; ' +
+        Math.max(0, run.total - idx) + ' unstarted.';
+    setStatus(outcome, state);
+    const statusId = { cssprofile: 'cp-status', stress: 'stress-status', filter: 'filter-status' }[run.mode];
+    if (statusId) $(statusId).textContent = outcome;
+    $fb.textContent = outcome;
+    log(state === 'complete' ? 'i' : state === 'failed' ? 'e' : 'w', state.toUpperCase() + ' run=' + run.id +
         ' ok=' + S.done + ' failed=' + S.err + ' skipped=' + S.skipped +
         ' cancelled=' + S.cancelled + ' observations=' + findings.length);
 }
@@ -829,7 +873,7 @@ async function start() {
     const run = beginRun('fuzz', filtered);
     if (!run) return;
     try { initWorkers(run); await runBatches(run); }
-    catch (error) { runtimeError(run, 'run', 'Run setup', error); closeRun(run, false); return; }
+    catch (error) { runtimeError(run, 'run', 'Run setup', error); closeRun(run, false, 'failed'); return; }
     if (active(run)) { closeRun(run, true); showSummary(); }
 }
 
@@ -839,13 +883,30 @@ async function startCSSProfileTest() {
     const run = beginRun('cssprofile', files);
     if (!run) return;
     const panel = $('cp-results'); panel.textContent = '';
+    const probe = document.createElement('style');
     try {
-        const supported = typeof CSS !== 'undefined' && CSS.supports('color', 'color(--ua-profile 1 0 0)');
-        if (!supported) capability(run, 'css-profile', 'Custom CSS profile color syntax unavailable');
+        probe.textContent = '@color-profile --ua-capability { src: url("' + corpusURL(files[0].path) + '"); }';
+        document.head.appendChild(probe);
+        const ruleAccepted = !!(probe.sheet && Array.from(probe.sheet.cssRules)
+            .some(rule => /^@color-profile\b/i.test(rule.cssText)));
+        const colorAccepted = typeof CSS !== 'undefined' && CSS.supports('color', 'color(--ua-capability 1 0 0)');
+        run.capabilityDetails = { cssProfileRule: ruleAccepted, cssProfileColor: colorAccepted,
+            profileApplication: 'unverified' };
+        probe.remove();
+        const support = document.createElement('div'); support.className = 'cp-test';
+        support.textContent = '@color-profile rule: ' + (ruleAccepted ? 'accepted' : 'unavailable') +
+            '; custom profile color(): ' + (colorAccepted ? 'accepted' : 'unavailable') + '.';
+        panel.appendChild(support);
+        if (!ruleAccepted || !colorAccepted) {
+            const message = 'CSS Profile unavailable in this browser: ' + support.textContent +
+                ' No per-profile CSS cases were run. Image/ICC mode remains available.';
+            capability(run, 'css-profile', message);
+            closeRun(run, false, 'unsupported', message);
+            return;
+        }
         for (const file of run.files) {
             if (!active(run)) return;
             await workItem(run, file, async () => {
-                if (!supported) return 'skipped';
                 const name = '--ua-profile-' + run.id + '-' + idx;
                 const style = document.createElement('style');
                 const row = document.createElement('div'); row.className = 'cp-test';
@@ -875,7 +936,8 @@ async function startCSSProfileTest() {
             $('cp-status').textContent = 'Completed ' + (S.done + S.err + S.skipped) + '/' + run.total;
         }
         if (active(run)) closeRun(run, true);
-    } catch (error) { runtimeError(run, 'css-profile', 'CSS profile mode', error); closeRun(run, false); }
+    } catch (error) { runtimeError(run, 'css-profile', 'CSS profile mode', error); closeRun(run, false, 'failed'); }
+    finally { probe.remove(); }
 }
 
 function stressWorkerMain() {
@@ -959,12 +1021,16 @@ async function startStressTest() {
         initWorkers(run);
         const pressure = Array.from({ length: count }, (_, i) => memoryWorker(run, i, megabytes));
         const profiles = (async () => { if (await delay(run, 50)) await runBatches(run); })();
-        await Promise.all([profiles, Promise.all(pressure)]);
+        const outcomes = await Promise.all([profiles, Promise.all(pressure)]);
         if (active(run)) {
-            $('stress-status').textContent = 'Completed ICC work and memory workers; exceptions=' + S.exceptions;
-            closeRun(run, true);
+            run.memoryResults = { completed: outcomes[1].filter(status => status === 'ok').length,
+                failed: outcomes[1].filter(status => status === 'err').length };
+            const failures = run.memoryResults.failed;
+            const detail = failures ? 'Memory Stress failed: ' + failures + ' memory workers failed; ICC inputs: ' +
+                S.done + ' successful, ' + S.err + ' failed.' : '';
+            closeRun(run, true, failures ? 'failed' : 'complete', detail);
         }
-    } catch (error) { runtimeError(run, 'memory-pressure', 'Memory pressure mode', error); closeRun(run, false); }
+    } catch (error) { runtimeError(run, 'memory-pressure', 'Memory pressure mode', error); closeRun(run, false, 'failed'); }
 }
 
 function randFilter() {
@@ -1033,11 +1099,15 @@ async function startFilterTest() {
             }
         }
         if (active(run)) closeRun(run, true);
-    } catch (error) { runtimeError(run, 'css-filter', 'CSS filter mode', error); closeRun(run, false); }
+    } catch (error) { runtimeError(run, 'css-filter', 'CSS filter mode', error); closeRun(run, false, 'failed'); }
 }
 
 function showSummary() {
-    const rows = [['Mode', currentRun ? currentRun.mode : activeMode], ['Successful work items', S.done],
+    const rows = [['Mode', MODE_NAMES[currentRun ? currentRun.mode : activeMode]],
+        ['Run state', currentRun ? currentRun.state : 'ready'],
+        ['Memory worker failures', currentRun && currentRun.memoryResults ? currentRun.memoryResults.failed : 0],
+        ['Unstarted work items', currentRun ? Math.max(0, currentRun.total - idx) : selectionTotal()],
+        ['Successful work items', S.done],
         ['Failed work items', S.err], ['Skipped work items', S.skipped], ['Cancelled work items', S.cancelled],
         ['Fetched ICC profiles', S.icc], ['ICC structural parses skipped', S.parserSkipped],
         ['ImageBitmap probes skipped', S.bitmapSkipped],
@@ -1050,7 +1120,14 @@ function showSummary() {
         html += '<tr><td>' + esc(ext) + '</td><td>' + data.done + '</td><td>' + data.err +
             '</td><td>' + data.skipped + '</td><td>' + data.cancelled + '</td><td>' + data.findings + '</td></tr>';
     $('summary-content').innerHTML = html + '</table>';
+    if (!$('summary-modal').classList.contains('active')) summaryPreviousFocus = document.activeElement;
     $('summary-modal').classList.add('active');
+    $('btn-close-summary').focus();
+}
+function closeSummary() {
+    if (!$('summary-modal').classList.contains('active')) return;
+    $('summary-modal').classList.remove('active');
+    if (summaryPreviousFocus && summaryPreviousFocus.isConnected) summaryPreviousFocus.focus();
 }
 function download(data, type, suffix) {
     const anchor = document.createElement('a');
@@ -1064,6 +1141,8 @@ $('btn-export').onclick = () => download(JSON.stringify({
     schema: 'ua-observations/v1', ts: new Date().toISOString(), userAgent: navigator.userAgent,
     mode: currentRun ? currentRun.mode : activeMode, stats: S, perFormat, severity: perSeverity,
     runConfig: currentRun ? currentRun.config : null, manifestGenerated: manifest && manifest.generated,
+    capabilities: currentRun ? currentRun.capabilityDetails || {} : {},
+    memoryResults: currentRun ? currentRun.memoryResults || null : null,
     run: currentRun ? { id: currentRun.id, state: currentRun.state, totalWorkItems: currentRun.total,
         submittedWorkItems: idx, unstartedWorkItems: Math.max(0, currentRun.total - idx), files: currentRun.files } : null,
     lastOperation: currentRun && currentRun.lastOperation,
@@ -1081,11 +1160,13 @@ $('btn-start').onclick = () => {
     const operation = { fuzz: start, cssprofile: startCSSProfileTest, stress: startStressTest, filter: startFilterTest }[activeMode];
     operation().catch(error => {
         log('e', 'Run initialization exception: ' + exceptionText(error));
-        if (active(currentRun)) closeRun(currentRun, false);
+        if (active(currentRun)) closeRun(currentRun, false, 'failed');
+        else setStatus('Run initialization failed: ' + exceptionText(error), 'failed');
     });
 };
 $('btn-stop').onclick = stop;
 $('btn-summary').onclick = showSummary;
+$('btn-close-summary').onclick = closeSummary;
 $('btn-clear').onclick = () => { $log.textContent = ''; logN = 0; };
 function applyFilter() {
     if (running || !manifest) return;
@@ -1100,8 +1181,15 @@ $('path-filter').oninput = applyFilter;
 function resetSelection() {
     currentRun = null; idx = 0; S = emptyStats(); findings = [];
     perFormat = Object.create(null); perSeverity = {}; $fl.textContent = '';
-    $('f-cnt').textContent = '0'; updStats();
+    $('f-cnt').textContent = '0';
+    $icc.style.display = 'none'; $icc.textContent = '';
+    $render.querySelectorAll('img, canvas').forEach(node => node.remove());
+    for (const id of ['cp-results', 'cp-status', 'stress-gauges', 'stress-results', 'stress-status',
+        'filter-grid', 'filter-status', 'summary-content']) $(id).textContent = '';
+    closeSummary();
+    updStats(); setControls(false); selectionStatus();
 }
+$('filter-variants').onchange = () => { if (!running) resetSelection(); };
 $('btn-shuffle').onclick = () => {
     if (running) return;
     for (let i = filtered.length - 1; i > 0; i--) {
@@ -1112,17 +1200,25 @@ $('btn-shuffle').onclick = () => {
 document.querySelectorAll('.tab').forEach(tab => {
     tab.onclick = function() {
         if (running) return;
-        document.querySelectorAll('.tab').forEach(node => node.classList.remove('active'));
-        this.classList.add('active'); activeMode = this.dataset.mode;
+        document.querySelectorAll('.tab').forEach(node => {
+            node.classList.remove('active'); node.setAttribute('aria-pressed', 'false');
+        });
+        this.classList.add('active'); this.setAttribute('aria-pressed', 'true'); activeMode = this.dataset.mode;
         $('render').style.display = activeMode === 'fuzz' ? '' : 'none';
         $('css-profile-zone').style.display = activeMode === 'cssprofile' ? 'block' : 'none';
         $('stress-zone').style.display = activeMode === 'stress' ? 'block' : 'none';
         $('filter-zone').style.display = activeMode === 'filter' ? 'block' : 'none';
+        resetSelection();
         log('i', 'Mode: ' + activeMode);
     };
 });
 document.addEventListener('keydown', event => {
-    if (/INPUT|SELECT|TEXTAREA/.test(event.target.tagName)) return;
+    if ($('summary-modal').classList.contains('active')) {
+        if (event.key === 'Escape') { event.preventDefault(); closeSummary(); }
+        else if (event.key === 'Tab') { event.preventDefault(); $('btn-close-summary').focus(); }
+        return;
+    }
+    if (event.target.closest('input, select, textarea, button, a, [contenteditable=true]')) return;
     if (event.key === ' ') { event.preventDefault(); running ? stop() : $('btn-start').click(); }
     if (event.key === 's') $('btn-shuffle').click();
     if (event.key === 'm') showSummary();
@@ -1157,10 +1253,13 @@ window.addEventListener('pagehide', stop);
             return Object.assign({}, file, { ext: typeof file.ext === 'string' ? file.ext.toLowerCase() : '' });
         });
         manifest = Object.assign({}, data, { files, total: files.length });
-        filtered = files.slice(); updStats(); setControls(false);
+        filtered = files.slice(); resetSelection();
         log('i', 'Manifest: ' + files.length + ' files; generated=' + (data.generated || 'unspecified'));
         $fb.textContent = 'Ready -- ' + files.length + ' files';
-    } catch (error) { log('e', 'Manifest load failed: ' + exceptionText(error)); }
+    } catch (error) {
+        const message = 'Manifest load failed: ' + exceptionText(error) + '. Serve the repository root over HTTP.';
+        log('e', message); setStatus(message, 'failed');
+    }
 })();
 
 </script>
