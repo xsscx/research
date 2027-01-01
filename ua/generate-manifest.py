@@ -5,20 +5,26 @@ Scans the repository for image and ICC profile files, producing a JSON
 manifest consumed by ua-image-icc-fuzzer.html.
 
 Usage:
-    cd research/ua && python3 generate-manifest.py          # default scan
-    python3 generate-manifest.py --root /path/to/research   # explicit root
-    python3 generate-manifest.py --stats                    # print summary only
+    python3 ua/generate-manifest.py                         # default scan
+    python3 ua/generate-manifest.py --root /path/to/research # explicit root
+    python3 ua/generate-manifest.py --stats                 # print summary only
 """
 
 import argparse
+from collections import Counter
+from datetime import datetime, timezone
 import json
 import os
+import stat
 import sys
+import tempfile
 from pathlib import Path
+
+SCRIPT_DIR = Path(__file__).resolve().parent
 
 IMAGE_EXTS = {
     ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".gif", ".bmp",
-    ".svg", ".webp", ".heic", ".heif", ".exr",
+    ".svg", ".webp", ".heic", ".heif", ".exr", ".avif", ".ico", ".cur",
 }
 ICC_EXTS = {".icc", ".icm"}
 
@@ -64,11 +70,109 @@ def classify(ext):
     return None
 
 
-def scan(root, full=False):
+def sniff_format(header):
+    """Recognize a format without decoding or requiring a complete valid file."""
+    if len(header) >= 40 and header[36:40] == b"acsp":
+        return "icc", ".icc"
+    signatures = (
+        (b"\x89PNG\r\n\x1a\n", ".png"),
+        (b"\xff\xd8\xff", ".jpg"),
+        (b"II\x2a\x00", ".tif"),
+        (b"MM\x00\x2a", ".tif"),
+        (b"II\x2b\x00", ".tif"),
+        (b"MM\x00\x2b", ".tif"),
+        (b"GIF87a", ".gif"),
+        (b"GIF89a", ".gif"),
+        (b"BM", ".bmp"),
+        (b"\x76\x2f\x31\x01", ".exr"),
+        (b"\x00\x00\x01\x00", ".ico"),
+        (b"\x00\x00\x02\x00", ".cur"),
+    )
+    for signature, extension in signatures:
+        if header.startswith(signature):
+            return "image", extension
+    if len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WEBP":
+        return "image", ".webp"
+    if len(header) >= 16 and header[4:8] == b"ftyp":
+        box_size = int.from_bytes(header[:4], "big")
+        if box_size >= 16:
+            brands = {header[8:12]}
+            brands.update(header[i:i + 4]
+                          for i in range(16, min(box_size, len(header)) - 3, 4))
+            if brands & {b"avif", b"avis"}:
+                return "image", ".avif"
+            if brands & {b"heic", b"heix", b"hevc", b"hevx", b"mif1", b"msf1"}:
+                return "image", ".heif"
+    return None, None
+
+
+def scan(root, full=False, scan_stats=None):
     """Scan repository for image/ICC files."""
     entries = []
     seen = set()
     root = Path(root).resolve()
+    stats = Counter(dict.fromkeys(("examinedFiles", "skippedFiles", "skippedDirectories",
+                                   "outsideRoot", "nonRegular", "unrecognized",
+                                   "readErrors", "warnings"), 0))
+
+    def inside_root(path):
+        return path == root or root in path.parents
+
+    def warn(path, error):
+        stats["warnings"] += 1
+        if stats["warnings"] <= 20:
+            print(f"[WARN] {ascii(str(path))}: {ascii(str(error))}", file=sys.stderr)
+
+    def add_file(fpath):
+        rel = "./" + fpath.relative_to(root).as_posix()
+        if rel in seen:
+            return
+        seen.add(rel)
+        stats["examinedFiles"] += 1
+        try:
+            resolved = fpath.resolve(strict=True)
+            if not inside_root(resolved):
+                stats["outsideRoot"] += 1
+                stats["skippedFiles"] += 1
+                warn(fpath, "target is outside repository root")
+                return
+            if not stat.S_ISREG(resolved.stat().st_mode):
+                stats["nonRegular"] += 1
+                stats["skippedFiles"] += 1
+                return
+
+            flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(resolved, flags)
+            with os.fdopen(fd, "rb") as stream:
+                metadata = os.fstat(stream.fileno())
+                if not stat.S_ISREG(metadata.st_mode):
+                    stats["nonRegular"] += 1
+                    stats["skippedFiles"] += 1
+                    return
+                header = stream.read(512)
+                after_read = os.fstat(stream.fileno())
+                if (metadata.st_size, metadata.st_mtime_ns) != (after_read.st_size, after_read.st_mtime_ns):
+                    raise OSError("file changed while reading format prefix")
+        except (OSError, RuntimeError) as error:
+            stats["readErrors"] += 1
+            stats["skippedFiles"] += 1
+            warn(fpath, error)
+            return
+
+        ext = fpath.suffix.lower()
+        ftype = classify(ext)
+        if ftype is None:
+            ftype, ext = sniff_format(header)
+        if ftype is None:
+            stats["unrecognized"] += 1
+            stats["skippedFiles"] += 1
+            return
+        entries.append({"path": rel, "type": ftype, "ext": ext, "size": metadata.st_size})
+
+    def walk_error(error):
+        stats["readErrors"] += 1
+        stats["skippedDirectories"] += 1
+        warn(getattr(error, "filename", None) or root, error)
 
     dirs_to_scan = list(SCAN_DIRS)
     if full:
@@ -76,105 +180,128 @@ def scan(root, full=False):
 
     for scan_dir in dirs_to_scan:
         target = root / scan_dir
-        if not target.exists():
+        try:
+            resolved = target.resolve(strict=True)
+            if not inside_root(resolved):
+                stats["outsideRoot"] += 1
+                stats["skippedDirectories"] += 1
+                warn(target, "scan directory is outside repository root")
+                continue
+            if not resolved.is_dir():
+                stats["skippedDirectories"] += 1
+                warn(target, "scan path is not a directory")
+                continue
+        except FileNotFoundError as error:
+            stats["skippedDirectories"] += 1
+            if target.is_symlink():
+                stats["readErrors"] += 1
+                warn(target, error)
             continue
-        for dirpath, dirnames, filenames in os.walk(target):
-            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        except (OSError, RuntimeError) as error:
+            walk_error(error)
+            continue
+        for dirpath, dirnames, filenames in os.walk(target, onerror=walk_error):
+            # Do not follow directory symlinks: this avoids alias loops and escapes.
+            retained = []
+            for dirname in sorted(dirnames):
+                child = Path(dirpath) / dirname
+                if dirname in SKIP_DIRS or child.is_symlink():
+                    stats["skippedDirectories"] += 1
+                else:
+                    retained.append(dirname)
+            dirnames[:] = retained
             for fname in sorted(filenames):
-                fpath = Path(dirpath) / fname
-                ext = fpath.suffix.lower()
-                ftype = classify(ext)
-                if ftype is None:
-                    # Check magic for ICC files without extension
-                    if fpath.stat().st_size >= 132:
-                        try:
-                            with open(fpath, "rb") as f:
-                                hdr = f.read(40)
-                                if len(hdr) >= 40 and hdr[36:40] == b"acsp":
-                                    ftype = "icc"
-                                    ext = ".icc"
-                        except (OSError, PermissionError):
-                            pass
-                if ftype is None:
-                    continue
+                add_file(Path(dirpath) / fname)
 
-                rel = "./" + str(fpath.relative_to(root))
-                if rel in seen:
-                    continue
-                seen.add(rel)
-                entries.append({
-                    "path": rel,
-                    "type": ftype,
-                    "ext": ext if ext else fpath.suffix.lower(),
-                    "size": fpath.stat().st_size,
-                })
-
-    # Also scan repo root for crash/oom/slow-unit files (ICC)
+    # Root artifacts use the same extension/magic classification as corpus files.
     for f in sorted(root.iterdir()):
-        if not f.is_file():
-            continue
         name = f.name
         if any(name.startswith(pfx) for pfx in ("crash-", "oom-", "slow-unit-", "hbo-", "sbo-", "ub-")):
-            rel = "./" + name
-            if rel not in seen and f.stat().st_size >= 4:
-                seen.add(rel)
-                entries.append({
-                    "path": rel,
-                    "type": "icc",
-                    "ext": ".icc",
-                    "size": f.stat().st_size,
-                })
+            add_file(f)
 
+    entries.sort(key=lambda entry: entry["path"])
+    if stats["warnings"] > 20:
+        print(f"[WARN] {stats['warnings'] - 20} further scan warnings omitted", file=sys.stderr)
+    if scan_stats is not None:
+        scan_stats.update(stats)
     return entries
+
+
+def write_manifest(out, manifest):
+    """Publish a complete manifest without truncating the previous inventory."""
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="ascii", dir=out.parent,
+                                         prefix="." + out.name + ".", suffix=".tmp",
+                                         delete=False) as stream:
+            temporary = Path(stream.name)
+            os.fchmod(stream.fileno(), 0o644)
+            json.dump(manifest, stream, ensure_ascii=True, separators=(",", ":"))
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+            written_bytes = os.fstat(stream.fileno()).st_size
+        os.replace(temporary, out)
+        temporary = None
+        return written_bytes
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description="Generate UA fuzzer manifest")
-    parser.add_argument("--root", default="..", help="Repository root (default: ..)")
-    parser.add_argument("--output", default="manifest.json", help="Output file")
+    parser.add_argument("--root", default=str(SCRIPT_DIR.parent),
+                        help="Repository root (default: parent of this script's directory)")
+    parser.add_argument("--output", default=str(SCRIPT_DIR / "manifest.json"),
+                        help="Output file (default: manifest.json beside this script)")
     parser.add_argument("--stats", action="store_true", help="Print stats only")
     parser.add_argument("--full", action="store_true", help="Include CFL/AFL corpus files")
     args = parser.parse_args()
 
-    root = Path(args.root).resolve()
-    entries = scan(root, full=args.full)
-
-    # Sort for determinism
-    entries.sort(key=lambda e: e["path"])
+    scan_stats = Counter()
+    try:
+        root = Path(args.root).resolve(strict=True)
+        if not root.is_dir():
+            parser.error("repository root is not a directory")
+        entries = scan(root, full=args.full, scan_stats=scan_stats)
+    except (OSError, RuntimeError) as error:
+        parser.error(ascii(str(error)))
 
     # Stats
-    from collections import Counter
     types = Counter(e["type"] for e in entries)
     exts = Counter(e["ext"] for e in entries)
     total_size = sum(e["size"] for e in entries)
 
-    print(f"Scanned: {root}")
+    print(f"Scanned: {ascii(str(root))}")
     print(f"Total files: {len(entries)}")
     print(f"Types: {dict(types)}")
     print(f"Extensions: {dict(sorted(exts.items(), key=lambda x: -x[1]))}")
     print(f"Total size: {total_size / 1024 / 1024:.1f} MB")
+    print(f"Scan: {dict(sorted(scan_stats.items()))}")
 
     if args.stats:
         return
 
     manifest = {
         "total": len(entries),
-        "generated": __import__("datetime").datetime.now(
-            __import__("datetime").timezone.utc
-        ).isoformat(),
+        "generated": datetime.now(timezone.utc).isoformat(),
         "stats": {
             "types": dict(types),
             "extensions": dict(sorted(exts.items(), key=lambda x: -x[1])),
             "totalSizeBytes": total_size,
+            "scan": dict(sorted(scan_stats.items())),
         },
         "files": entries,
     }
 
     out = Path(args.output)
-    with open(out, "w") as f:
-        json.dump(manifest, f, separators=(",", ":"))
+    try:
+        written_bytes = write_manifest(out, manifest)
+    except OSError as error:
+        parser.error(ascii(str(error)))
 
-    print(f"Written: {out} ({out.stat().st_size / 1024:.0f} KB)")
+    print(f"Written: {ascii(str(out))} ({written_bytes / 1024:.0f} KB)")
 
 
 if __name__ == "__main__":
