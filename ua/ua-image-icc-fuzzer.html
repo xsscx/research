@@ -5,72 +5,105 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>UA -- User Agent Image &amp; ICC Profile Fuzzer Harness V3</title>
     <style>
+        :root {
+            color-scheme: light;
+            --page: #f1f5f9;
+            --surface: #ffffff;
+            --panel: #f8fafc;
+            --text: #17212f;
+            --muted: #475569;
+            --border: #cbd5e1;
+            --accent: #0755a6;
+            --success: #166534;
+            --warning: #854d0e;
+            --danger: #b91c1c;
+            --purple: #6b21a8;
+            --orange: #9a3412;
+        }
         * { margin: 0; padding: 0; box-sizing: border-box; }
-        body { background: #0d1117; color: #c9d1d9; font-family: 'Courier New', monospace; font-size: 13px; }
-        #header { background: #161b22; border-bottom: 1px solid #30363d; padding: 8px 16px; display: flex; align-items: center; gap: 10px; position: fixed; top: 0; left: 0; right: 0; z-index: 100; height: 44px; flex-wrap: nowrap; overflow-x: auto; }
-        #header h1 { font-size: 14px; color: #58a6ff; white-space: nowrap; }
-        .btn { background: #238636; color: #fff; border: none; padding: 4px 12px; border-radius: 4px; cursor: pointer; font-family: inherit; font-size: 12px; white-space: nowrap; }
-        .btn:hover { background: #2ea043; }
-        .btn.stop { background: #da3633; }
-        .btn.info { background: #1f6feb; }
-        .btn:disabled { opacity: 0.4; cursor: not-allowed; }
-        input[type=number], select { background: #0d1117; color: #c9d1d9; border: 1px solid #30363d; padding: 2px 6px; border-radius: 4px; font-family: inherit; font-size: 12px; width: 70px; }
-        label { font-size: 11px; color: #8b949e; white-space: nowrap; }
-        #stats { display: flex; gap: 12px; margin-left: auto; font-size: 12px; color: #8b949e; white-space: nowrap; }
-        #stats b { color: #58a6ff; }
-        #stats .err b { color: #f85149; }
-        #stats .icc b { color: #bc8cff; }
-        #progress { height: 3px; background: #21262d; position: fixed; top: 44px; left: 0; right: 0; z-index: 99; }
-        #progress-fill { height: 100%; background: #238636; width: 0%; transition: width 0.3s; }
-        #main { margin-top: 52px; display: flex; height: calc(100vh - 52px); }
-        #render { flex: 1; background: #010409; display: flex; align-items: center; justify-content: center; overflow: hidden; position: relative; }
+        body { background: var(--page); color: var(--text); font-family: 'Courier New', monospace; font-size: 14px; height: 100vh; height: 100dvh; display: grid; grid-template-rows: auto 4px minmax(0, 1fr); }
+        #header { background: var(--surface); border-bottom: 1px solid var(--border); padding: 10px 16px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+        #header h1 { font-size: 16px; color: var(--accent); white-space: nowrap; }
+        .btn { background: var(--success); color: #fff; border: 1px solid transparent; padding: 5px 12px; min-height: 30px; border-radius: 4px; cursor: pointer; font-family: inherit; font-size: 12px; white-space: nowrap; }
+        .btn:hover { filter: brightness(0.9); }
+        .btn.stop { background: var(--danger); }
+        .btn.info { background: var(--accent); }
+        .btn:disabled { background: #e2e8f0; color: var(--muted); border-color: var(--border); cursor: not-allowed; filter: none; }
+        :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+        input[type=number], input[type=search], select { background: var(--surface); color: var(--text); border: 1px solid #94a3b8; padding: 5px 6px; min-height: 30px; border-radius: 4px; font-family: inherit; font-size: 12px; width: 70px; }
+        input:disabled, select:disabled { background: #e2e8f0; color: var(--muted); }
+        #path-filter { width: 180px; max-width: 100%; }
+        label { font-size: 12px; color: var(--muted); white-space: nowrap; }
+        #header label { display: inline-flex; align-items: center; gap: 6px; }
+        #header input[type=number] { width: 64px; }
+        #stats { display: flex; flex-wrap: wrap; gap: 8px 12px; margin-left: auto; font-size: 12px; color: var(--muted); }
+        #stats > div { white-space: nowrap; }
+        #stats b { color: var(--accent); }
+        #stats .err b, #s-crash { color: var(--danger); }
+        #stats .icc b { color: var(--purple); }
+        #s-cwe { color: var(--orange); }
+        #progress { background: var(--border); }
+        #progress-fill { height: 100%; background: var(--success); width: 0%; transition: width 0.3s; }
+        #main { display: grid; grid-template-columns: minmax(240px, 1fr) minmax(280px, 360px) minmax(260px, 340px); min-height: 0; overflow: hidden; }
+        #render { min-width: 0; min-height: 0; background: var(--surface); display: flex; align-items: center; justify-content: center; overflow: hidden; position: relative; }
         #render img, #render canvas { max-width: 100%; max-height: 100%; object-fit: contain; }
-        #icc-info { position: absolute; top: 8px; left: 8px; background: rgba(0,0,0,0.92); border: 1px solid #30363d; border-radius: 6px; padding: 8px 12px; font-size: 11px; color: #bc8cff; max-width: 500px; max-height: 280px; overflow-y: auto; display: none; z-index: 10; }
-        #file-bar { position: absolute; bottom: 0; left: 0; right: 0; background: rgba(22,27,34,0.92); padding: 4px 12px; font-size: 11px; color: #8b949e; }
-        #sidebar { width: 420px; display: flex; flex-direction: column; border-left: 1px solid #30363d; }
-        #log-hdr { background: #161b22; padding: 5px 10px; border-bottom: 1px solid #30363d; font-size: 12px; color: #8b949e; display: flex; justify-content: space-between; align-items: center; }
-        #log { flex: 1; overflow-y: auto; padding: 4px 8px; font-size: 11px; line-height: 1.5; background: #0d1117; }
-        .l { padding: 1px 0; border-bottom: 1px solid #21262d; }
-        .l-ok { color: #3fb950; }
-        .l-w { color: #d29922; }
-        .l-e { color: #f85149; }
-        .l-i { color: #8b949e; }
-        .l-c { color: #f85149; font-weight: bold; background: #1c0c0c; }
-        .l-p { color: #bc8cff; }
-        .l-cwe { color: #f0883e; }
-        #findings { width: 380px; display: flex; flex-direction: column; border-left: 1px solid #30363d; background: #0d1117; }
-        #find-hdr { background: #161b22; padding: 5px 10px; border-bottom: 1px solid #30363d; font-size: 12px; color: #d29922; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-        #find-list { flex: 1; overflow-y: auto; padding: 4px 8px; font-size: 11px; }
-        .f { padding: 3px 0; border-bottom: 1px solid #21262d; }
-        .f .fp { color: #58a6ff; word-break: break-all; }
-        .f .fd { color: #f85149; }
-        .f .fc { color: #f0883e; font-size: 10px; }
-        .f .fs { font-size: 10px; padding: 1px 4px; border-radius: 2px; display: inline-block; margin-top: 2px; }
-        .fs-crit { background: #da3633; color: #fff; }
-        .fs-high { background: #f0883e; color: #000; }
-        .fs-med { background: #d29922; color: #000; }
-        .fs-low { background: #388bfd; color: #fff; }
-        .fs-info { background: #30363d; color: #8b949e; }
-        #summary-modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.85); z-index: 200; align-items: center; justify-content: center; }
+        #icc-info { position: absolute; top: 8px; left: 8px; background: rgba(255,255,255,0.96); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; font-size: 12px; color: var(--purple); max-width: min(500px, calc(100% - 16px)); max-height: 280px; overflow: auto; overflow-wrap: anywhere; display: none; z-index: 10; }
+        #file-bar { position: absolute; bottom: 0; left: 0; right: 0; background: rgba(241,245,249,0.96); border-top: 1px solid var(--border); padding: 6px 12px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; max-height: 40%; overflow: auto; }
+        #sidebar, #findings { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--surface); overflow: hidden; }
+        #log-hdr, #find-hdr { background: var(--panel); padding: 7px 10px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--text); display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-shrink: 0; }
+        #log { flex: 1; min-height: 0; overflow: auto; padding: 6px 10px; font-size: 12px; line-height: 1.6; background: var(--surface); }
+        .l { padding: 3px 0; border-bottom: 1px solid #e2e8f0; overflow-wrap: anywhere; }
+        .l-ok { color: var(--success); }
+        .l-w { color: var(--warning); }
+        .l-e { color: var(--danger); }
+        .l-i { color: var(--muted); }
+        .l-c { color: var(--danger); font-weight: bold; background: #fef2f2; }
+        .l-p { color: var(--purple); }
+        .l-cwe { color: var(--orange); }
+        #find-hdr { color: var(--warning); }
+        #find-list { flex: 1; min-height: 0; overflow: auto; padding: 6px 10px; font-size: 12px; line-height: 1.6; }
+        .f { padding: 5px 0; border-bottom: 1px solid #e2e8f0; overflow-wrap: anywhere; }
+        .f .fp { color: var(--accent); }
+        .f .fd { color: var(--text); }
+        .f .fc { color: var(--orange); font-size: 11px; }
+        .f .fs { font-size: 11px; padding: 2px 5px; border-radius: 2px; display: inline-block; margin-top: 2px; }
+        .fs-crit { background: var(--danger); color: #fff; }
+        .fs-high { background: #ffedd5; color: var(--orange); }
+        .fs-med { background: #fef3c7; color: var(--warning); }
+        .fs-low { background: #dbeafe; color: var(--accent); }
+        .fs-info { background: #e2e8f0; color: var(--muted); }
+        #summary-modal { display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.3); z-index: 200; align-items: center; justify-content: center; }
         #summary-modal.active { display: flex; }
-        #summary-box { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 20px; max-width: 700px; width: 90%; max-height: 80vh; overflow-y: auto; }
-        #summary-box h2 { color: #58a6ff; margin-bottom: 12px; }
+        #summary-box { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 20px; max-width: 700px; width: 90%; max-height: 80vh; overflow: auto; }
+        #summary-box h2 { color: var(--accent); margin-bottom: 12px; }
         #summary-box table { width: 100%; border-collapse: collapse; margin: 8px 0; }
-        #summary-box th, #summary-box td { padding: 4px 8px; border: 1px solid #30363d; text-align: left; font-size: 12px; }
-        #summary-box th { background: #21262d; color: #8b949e; }
-        .elapsed { color: #8b949e; font-size: 11px; }
-        #mode-tabs { display: flex; gap: 0; margin: 0 8px; }
-        .tab { background: #21262d; color: #8b949e; border: 1px solid #30363d; border-bottom: none; padding: 3px 10px; cursor: pointer; font-family: inherit; font-size: 11px; border-radius: 4px 4px 0 0; }
-        .tab.active { background: #0d1117; color: #58a6ff; border-bottom: 1px solid #0d1117; }
-        .tab:hover:not(.active) { background: #161b22; color: #c9d1d9; }
-        #css-profile-zone { display: none; padding: 12px; }
-        .cp-test { border: 1px solid #30363d; padding: 8px; margin: 4px 0; border-radius: 4px; }
-        .cp-swatch { display: inline-block; width: 40px; height: 20px; border: 1px solid #555; margin: 0 4px; vertical-align: middle; }
-        #stress-zone { display: none; padding: 12px; }
-        .stress-gauge { display: inline-block; width: 80px; height: 12px; background: #21262d; border-radius: 6px; overflow: hidden; vertical-align: middle; margin: 0 4px; }
-        .stress-fill { height: 100%; background: #da3633; width: 0%; transition: width 0.2s; }
-        #filter-zone { display: none; padding: 12px; }
-        .filter-frame { border: 1px solid #30363d; border-radius: 4px; margin: 4px; display: inline-block; }
+        #summary-box th, #summary-box td { padding: 6px 8px; border: 1px solid var(--border); text-align: left; font-size: 12px; }
+        #summary-box th { background: var(--panel); color: var(--text); }
+        .elapsed { color: var(--muted); font-size: 12px; }
+        #mode-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 4px; }
+        .tab { background: var(--panel); color: var(--muted); border: 1px solid var(--border); padding: 6px 10px; cursor: pointer; font-family: inherit; font-size: 12px; border-radius: 4px; }
+        .tab.active { background: #dbeafe; color: var(--accent); border-color: var(--accent); }
+        .tab:hover:not(.active) { background: #e2e8f0; color: var(--text); }
+        #css-profile-zone, #stress-zone, #filter-zone { display: none; min-width: 0; min-height: 0; padding: 16px; overflow: auto; background: var(--surface); overflow-wrap: anywhere; }
+        #css-profile-zone h3, #stress-zone h3, #filter-zone h3 { margin-bottom: 8px; }
+        #css-profile-zone h3 { color: var(--purple); }
+        #stress-zone h3 { color: var(--danger); }
+        #filter-zone h3 { color: var(--orange); }
+        #css-profile-zone p, #stress-zone p, #filter-zone p { color: var(--muted); font-size: 13px; line-height: 1.6; margin-bottom: 12px; }
+        #cp-status, #stress-status, #filter-status { margin-top: 8px; color: var(--muted); font-size: 12px; }
+        .cp-test { border: 1px solid var(--border); padding: 8px; margin: 4px 0; border-radius: 4px; }
+        .cp-swatch { display: inline-block; width: 40px; height: 20px; border: 1px solid #64748b; margin: 0 4px; vertical-align: middle; }
+        .stress-gauge { display: inline-block; width: 80px; height: 12px; background: #e2e8f0; border-radius: 6px; overflow: hidden; vertical-align: middle; margin: 0 4px; }
+        .stress-fill { height: 100%; background: var(--danger); width: 0%; transition: width 0.2s; }
+        .filter-frame { border: 1px solid var(--border); border-radius: 4px; margin: 4px; display: inline-block; }
+        @media (max-width: 1000px) {
+            #header { padding: 10px; }
+            #stats { margin-left: 0; width: 100%; }
+            #main { display: flex; flex-direction: column; overflow: auto; }
+            #render { flex: none; height: 45vh; min-height: 280px; }
+            #css-profile-zone, #stress-zone, #filter-zone { flex: none; min-height: 300px; max-height: 70vh; }
+            #sidebar, #findings { flex: none; height: 320px; border-left: none; border-top: 1px solid var(--border); }
+        }
     </style>
 </head>
 <body>
@@ -87,7 +120,7 @@
     <button class="btn stop" id="btn-stop" disabled>Stop</button>
     <button class="btn" id="btn-shuffle">Shuffle</button>
     <button class="btn info" id="btn-summary">Summary</button>
-    <label>Type:</label>
+    <label for="filt">Type:
     <select id="filt">
         <option value="all">All</option>
         <option value="image">Images</option>
@@ -103,20 +136,25 @@
         <option value=".exr">EXR</option>
         <option value=".webp">WebP</option>
     </select>
-    <label for="path-filter">Path:</label>
-    <input type="search" id="path-filter" placeholder="contains..." style="width:140px;background:#0d1117;color:#c9d1d9;border:1px solid #30363d;padding:2px 6px">
-    <label>Delay:</label>
+    </label>
+    <label for="path-filter">Path:
+    <input type="search" id="path-filter" placeholder="contains...">
+    </label>
+    <label for="delay">Delay:
     <input type="number" id="delay" value="20" min="0" max="5000" step="10">
-    <label>Batch:</label>
+    </label>
+    <label for="batch">Batch:
     <input type="number" id="batch" value="8" min="1" max="64" step="1">
-    <label>Workers:</label>
+    </label>
+    <label for="workers">Workers:
     <input type="number" id="workers" value="4" min="0" max="32" step="1">
+    </label>
     <div id="stats">
         <div>Done: <b id="s-done">0</b></div>
         <div class="err">Err: <b id="s-err">0</b></div>
         <div class="icc">ICC: <b id="s-icc">0</b></div>
-        <div>Observed: <b id="s-cwe" style="color:#f0883e">0</b></div>
-        <div>Exceptions: <b id="s-crash" style="color:#f85149">0</b></div>
+        <div>Observed: <b id="s-cwe">0</b></div>
+        <div>Exceptions: <b id="s-crash">0</b></div>
         <div>Rate: <b id="s-rate">0</b>/s</div>
         <div class="elapsed"><b id="s-elapsed">0:00</b></div>
         <div><b id="s-idx">0</b>/<b id="s-tot">0</b></div>
@@ -130,35 +168,35 @@
         <div id="file-bar">Ready -- click Start</div>
     </div>
     <div id="css-profile-zone">
-        <h3 style="color:#bc8cff;margin-bottom:8px">CSS @color-profile Tests</h3>
-        <p style="color:#8b949e;font-size:11px;margin-bottom:12px">
+        <h3>CSS @color-profile Tests</h3>
+        <p>
             Observes @color-profile rule acceptance and computed colors using corpus ICC URLs.
             Computed CSS values alone do not confirm profile download or application.
         </p>
         <div id="cp-results"></div>
-        <div id="cp-status" style="margin-top:8px;color:#8b949e;font-size:11px"></div>
+        <div id="cp-status"></div>
     </div>
     <div id="stress-zone">
-        <h3 style="color:#da3633;margin-bottom:8px">Memory Pressure + ICC Processing</h3>
-        <p style="color:#8b949e;font-size:11px;margin-bottom:12px">
+        <h3>Memory Pressure + ICC Processing</h3>
+        <p>
             Allocates the configured retained buffer total per memory worker while ICC structural
             workers and browser decode probes run. Completion releases both worker groups.
         </p>
         <div style="margin:8px 0">
             <label>Workers:</label>
             <input type="number" id="stress-workers" value="16" min="1" max="200" step="4">
-            <label style="margin-left:8px">Chunk MB:</label>
+            <label style="margin-left:8px">MiB/worker:</label>
             <input type="number" id="stress-chunk" value="50" min="1" max="500" step="10">
             <label style="margin-left:8px">ICC batch:</label>
             <input type="number" id="stress-icc-batch" value="4" min="1" max="32">
         </div>
         <div id="stress-gauges" style="margin:8px 0"></div>
         <div id="stress-results"></div>
-        <div id="stress-status" style="margin-top:8px;color:#8b949e;font-size:11px"></div>
+        <div id="stress-status"></div>
     </div>
     <div id="filter-zone">
-        <h3 style="color:#f0883e;margin-bottom:8px">CSS Filter/Transform + ICC Fuzzing</h3>
-        <p style="color:#8b949e;font-size:11px;margin-bottom:12px">
+        <h3>CSS Filter/Transform + ICC Fuzzing</h3>
+        <p>
             Loads ICC-bearing images into canvases with randomized CSS filter and transform
             combinations. Canvas readback samples pixels before CSS compositing;
             final filtered pixels and native decoder coverage are not measured.
@@ -168,7 +206,7 @@
             <input type="number" id="filter-variants" value="8" min="1" max="50" step="1">
         </div>
         <div id="filter-grid" style="display:flex;flex-wrap:wrap;gap:4px"></div>
-        <div id="filter-status" style="margin-top:8px;color:#8b949e;font-size:11px"></div>
+        <div id="filter-status"></div>
     </div>
     <div id="sidebar">
         <div id="log-hdr"><span>Event Log</span><button class="btn" id="btn-clear" style="font-size:10px;padding:2px 8px">Clear</button></div>
@@ -179,7 +217,7 @@
             <span>Observations: <b id="f-cnt">0</b></span>
             <span>
                 <button class="btn info" id="btn-export" style="font-size:10px;padding:2px 8px">JSON</button>
-                <button class="btn" id="btn-csv" style="font-size:10px;padding:2px 8px;background:#1f6feb">CSV</button>
+                <button class="btn info" id="btn-csv" style="font-size:10px;padding:2px 8px">CSV</button>
             </span>
         </div>
         <div id="find-list"></div>
