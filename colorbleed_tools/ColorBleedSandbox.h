@@ -149,7 +149,7 @@ struct SandboxResult {
         if (SanitizerFinding()) {
             fprintf(stderr, "| Status:    %-40.40s |\n", "*** SANITIZER FINDING ***");
         } else if (!crashed && exit_code == 0) {
-            snprintf(status, sizeof(status), "CLEAN EXIT (code %d)", exit_code);
+            snprintf(status, sizeof(status), "PROCESS EXIT (code %d)", exit_code);
             fprintf(stderr, "| Status:    %-40.40s |\n", status);
         } else if (signal_num) {
             fprintf(stderr, "| Status:    %-40.40s |\n", "*** CRASH DETECTED ***");
@@ -281,6 +281,9 @@ static SandboxResult RunSandboxed(std::function<int()> fn,
             rc = 99;
         }
 
+        // _exit bypasses stdio flushing; retain child status when output is piped.
+        fflush(stdout);
+        fflush(stderr);
         _exit(rc);
     }
 
@@ -372,10 +375,14 @@ static std::string ValidateOutputPath(const char* raw_path) {
     }
 
     // Resolve the parent directory to prevent symlink attacks
-    std::string path_str(raw_path);
-    size_t last_sep = path_str.find_last_of('/');
-    std::string parent = (last_sep != std::string::npos)
-        ? path_str.substr(0, last_sep) : ".";
+    const char* last_sep = strrchr(raw_path, '/');
+    if (last_sep && last_sep[1] == '\0') {
+        fprintf(stderr, "[ColorBleed] ERROR: output path must include a filename\n");
+        return "";
+    }
+    std::string parent = last_sep
+        ? (last_sep == raw_path ? "/" : std::string(raw_path, last_sep - raw_path))
+        : ".";
 
     char resolved_parent[PATH_MAX];
     if (!realpath(parent.c_str(), resolved_parent)) {
@@ -397,8 +404,7 @@ static std::string ValidateOutputPath(const char* raw_path) {
     }
 
     // Build resolved output path
-    std::string filename = (last_sep != std::string::npos)
-        ? path_str.substr(last_sep + 1) : path_str;
+    std::string filename = last_sep ? last_sep + 1 : raw_path;
     std::string resolved = std::string(resolved_parent) + "/" + filename;
     return resolved;
 }

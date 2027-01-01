@@ -23,14 +23,22 @@ static constexpr size_t CB_MAX_TOTAL_ALLOC  = 1ULL << 30;       // 1 GB cumulati
 // Track cumulative allocation across all icRealloc calls in this process.
 // Thread-local so forked children each get their own counter.
 static thread_local size_t g_total_alloc = 0;
+static thread_local size_t g_realloc_calls = 0;
+static thread_local size_t g_realloc_failures = 0;
+
+size_t ColorBleedIccReallocAcceptedBytes() { return g_total_alloc; }
+size_t ColorBleedIccReallocCalls() { return g_realloc_calls; }
+size_t ColorBleedIccReallocFailures() { return g_realloc_failures; }
 
 // Must match iccDEV signature: void* icRealloc(void*, size_t)
 void* icRealloc(void *ptr, size_t size) {
+  ++g_realloc_calls;
   if (size == 0) {
     free(ptr);
     return nullptr;
   }
   if (size > CB_MAX_SINGLE_ALLOC) {
+    ++g_realloc_failures;
     fprintf(stderr, "[ColorBleed] icRealloc(%p, %zu) rejected (%.1fMB > %zuMB limit)\n",
             ptr, size, (double)size / (1024.0*1024.0),
             CB_MAX_SINGLE_ALLOC / (1024*1024));
@@ -40,6 +48,7 @@ void* icRealloc(void *ptr, size_t size) {
   }
   // Overflow-safe cumulative check: avoid g_total_alloc + size wrapping
   if (size > CB_MAX_TOTAL_ALLOC - g_total_alloc) {
+    ++g_realloc_failures;
     fprintf(stderr, "[ColorBleed] icRealloc cumulative limit exceeded "
             "(total=%.1fMB + %.1fMB > %zuMB)\n",
             (double)g_total_alloc / (1024.0*1024.0),
@@ -49,5 +58,6 @@ void* icRealloc(void *ptr, size_t size) {
   }
   void *result = realloc(ptr, size);
   if (result) g_total_alloc += size;
+  else ++g_realloc_failures;
   return result;
 }

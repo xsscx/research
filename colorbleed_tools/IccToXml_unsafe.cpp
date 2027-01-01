@@ -45,6 +45,7 @@
 #include "ColorBleedPreflight.h"
 #include "ColorBleedSandbox.h"
 #include "ColorBleedDiagnosticXml.h"
+#include "ColorBleedConversionDiagnostics.h"
 
 // Global state for signal recovery -- write partial XML on crash
 static std::string* g_xml_output = nullptr;
@@ -60,34 +61,61 @@ static bool IsHelpFlag(const char* arg) {
 static void PrintUsage() {
   printf("IccToXml_unsafe built with IccProfLib Version " ICCPROFLIBVER ", IccLibXML Version " ICCLIBXMLVER "\n");
   printf("Copyright (c) 2021-2026 David H Hoyt LLC\n");
-  printf("Usage: IccToXml_unsafe src_icc_profile dest_xml_file\n");
+  printf("Usage: IccToXml_unsafe src_icc_profile dest_xml_file [--diagnostics]\n");
+  printf("       IccToXml_unsafe src_icc_profile --inspect-only\n");
+  printf("  --diagnostics  log input geometry, conversion stages, time, and memory to stderr\n");
+  printf("  --inspect-only  report raw ICC structure without library conversion\n");
   printf("  Sandboxed: fork-isolated with ASan/UBSan recoverable mode\n");
   printf("\n");
 }
 
-static void WritePartialOutput() {
+static void WritePartialOutput(bool crashed = true) {
   if (!g_xml_output || g_xml_output->empty() || g_dst_path[0] == '\0') return;
 
-  // Append marker showing the XML was truncated by a crash
-  g_xml_output->append("\n<!-- [ColorBleed] XML TRUNCATED: library crash during conversion -->\n");
+  g_xml_output->append(crashed ?
+      "\n<!-- [ColorBleed] XML TRUNCATED: library crash during conversion -->\n" :
+      "\n<!-- [ColorBleed] XML INCOMPLETE: ToXml returned false -->\n");
 
   int fd = open(g_dst_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
   if (fd >= 0) {
     FILE* f = fdopen(fd, "wb");
     if (f) {
       size_t written = fwrite(g_xml_output->c_str(), 1, g_xml_output->size(), f);
-      fclose(f);
-      if (written == g_xml_output->size()) {
+      int close_result = fclose(f);
+      if (written == g_xml_output->size() && close_result == 0) {
         fprintf(stderr, "[ColorBleed] Wrote %zu bytes of partial XML to %s\n",
                 g_xml_output->size(), g_dst_path);
       } else {
-        fprintf(stderr, "[ColorBleed] Partial write: %zu of %zu bytes to %s\n",
+        fprintf(stderr, "[ColorBleed] Partial XML write/close failed: %zu of %zu bytes to %s\n",
                 written, g_xml_output->size(), g_dst_path);
       }
     } else {
       close(fd);
     }
   }
+}
+
+static void WritePartialOutputOnCrash() {
+  WritePartialOutput(true);
+}
+
+static bool IsXmlInput(const char* path) {
+  int fd = open(path, O_RDONLY);
+  if (fd < 0) return false;
+  unsigned char prefix[512] = {};
+  ssize_t count = read(fd, prefix, sizeof(prefix));
+  close(fd);
+  if (count <= 0) return false;
+  size_t size = static_cast<size_t>(count);
+  if (size >= 40 && !memcmp(prefix + 36, "acsp", 4)) return false;
+  size_t offset = 0;
+  if (size >= 3 && !memcmp(prefix, "\xef\xbb\xbf", 3)) offset = 3;
+  while (offset < size && (prefix[offset] == ' ' || prefix[offset] == '\t' ||
+                          prefix[offset] == '\r' || prefix[offset] == '\n')) {
+    ++offset;
+  }
+  return (size - offset >= 5 && !memcmp(prefix + offset, "<?xml", 5)) ||
+         (size - offset >= 11 && !memcmp(prefix + offset, "<IccProfile", 11));
 }
 
 int main(int argc, char* argv[])
@@ -97,14 +125,21 @@ int main(int argc, char* argv[])
     return 0;
   }
 
-  if (argc <= 2) {
+  if (argc != 3 && argc != 4) {
+    PrintUsage();
+    return kExitUsage;
+  }
+  const bool inspect_only = argc == 3 && !strcmp(argv[2], "--inspect-only");
+  const bool diagnostics = inspect_only ||
+                           (argc == 4 && !strcmp(argv[3], "--diagnostics"));
+  if (argc == 4 && !diagnostics) {
     PrintUsage();
     return kExitUsage;
   }
 
   // Validate output path (traversal, symlinks, system directories)
-  std::string safe_dst = ValidateOutputPath(argv[2]);
-  if (safe_dst.empty()) {
+  std::string safe_dst = inspect_only ? "" : ValidateOutputPath(argv[2]);
+  if (!inspect_only && safe_dst.empty()) {
     return kExitUsage;
   }
 
@@ -114,16 +149,34 @@ int main(int argc, char* argv[])
     fprintf(stderr, "[ColorBleed] Cannot resolve input path: %s\n", argv[1]);
     return kExitNoInput;
   }
+  struct stat input_stat = {};
+  if (stat(resolved_src, &input_stat) != 0 || !S_ISREG(input_stat.st_mode)) {
+    fprintf(stderr, "[ColorBleed] ERROR: input must be a regular ICC file: %s\n",
+            resolved_src);
+    return kExitNoInput;
+  }
   const char* src_path = resolved_src;
   const char* dst_path = safe_dst.c_str();
 
-  printf("[ColorBleed] Sandboxed ICC->XML conversion\n");
+  if (IsXmlInput(src_path)) {
+    fprintf(stderr, "[ColorBleed] ERROR: input contains XML; use iccFromXml_unsafe "
+                    "to import it. No binary ICC diagnostics were generated.\n");
+    return 65;
+  }
+
+  printf("[ColorBleed] ICC->XML %s\n",
+         inspect_only ? "inspection" : "sandboxed conversion");
   printf("[ColorBleed] Input:  %s\n", src_path);
-  printf("[ColorBleed] Output: %s\n", dst_path);
+  if (!inspect_only) printf("[ColorBleed] Output: %s\n", dst_path);
 
   // Pre-flight validation (pure binary read, no iccDEV calls)
   PreflightResult preflight = PreflightValidateICC(src_path);
   preflight.Report(src_path);
+  ColorBleedReportIccGeometry(src_path, diagnostics);
+  if (inspect_only) {
+    printf("[ColorBleed] Raw ICC inspection complete; no XML was created\n");
+    return 0;
+  }
 
   SandboxLimits limits;
   limits.max_mem_mb  = 4096;
@@ -136,6 +189,12 @@ int main(int argc, char* argv[])
     limits.max_cpu_sec  = 30;   // reduce CPU budget for suspicious profiles
     limits.max_fsize_mb = 128;  // reduce output budget
     limits.max_wall_sec = 15;
+  }
+  if (diagnostics) {
+    fprintf(stderr, "[ColorBleed] [diag] limits memory_mb=%zu cpu_sec=%zu "
+                    "output_mb=%zu wall_sec=%zu strict_sanitizers=%s\n",
+            limits.max_mem_mb, limits.max_cpu_sec, limits.max_fsize_mb,
+            limits.max_wall_sec, ColorBleedStrictSanitizers() ? "yes" : "no");
   }
 
   // CRITICAL pre-flight = known dangerous patterns (SBO, HBO, unterminated strings).
@@ -155,8 +214,8 @@ int main(int argc, char* argv[])
         FILE* df = fdopen(dfd, "wb");
         if (df) {
           size_t dw = fwrite(diagXml.c_str(), 1, diagXml.size(), df);
-          fclose(df);
-          if (dw == diagXml.size()) {
+          int close_result = fclose(df);
+          if (dw == diagXml.size() && close_result == 0) {
             printf("[ColorBleed] Diagnostic XML written (%zu bytes) -> %s\n",
                    diagXml.size(), safe_dst.c_str());
             printf("[ColorBleed] CRITICAL pre-flight: ToXml skipped to prevent ASAN errors\n");
@@ -167,23 +226,31 @@ int main(int argc, char* argv[])
         }
       }
     }
-    // If diagnostic XML failed, fall through to normal path
-    fprintf(stderr, "[ColorBleed] WARNING: diagnostic XML generation failed, attempting ToXml\n");
+    fprintf(stderr, "[ColorBleed] ERROR: diagnostic XML generation or write failed\n");
+    return 2;
   }
 
   SandboxResult result = RunSandboxed([&]() -> int {
+    ColorBleedConversionTrace trace(diagnostics);
+    trace.Mark("factory-registration-enter");
     CIccTagCreator::PushFactory(new CIccTagXmlFactory());
     CIccMpeCreator::PushFactory(new CIccMpeXmlFactory());
+    trace.Mark("factory-registration-complete");
 
     CIccProfileXml profile;
     CIccFileIO srcIO;
 
+    trace.Mark("input-open-enter");
     if (!srcIO.Open(src_path, "r")) {
       fprintf(stderr, "Unable to open '%s'\n", src_path);
+      trace.Mark("input-open-failed");
       return 1;
     }
+    trace.Mark("input-open-complete");
 
+    trace.Mark("profile-read-enter");
     if (!profile.Read(&srcIO)) {
+      trace.Mark("profile-read-failed");
       fprintf(stderr, "Unable to read '%s' -- generating diagnostic XML from raw binary\n", src_path);
       srcIO.Close();
 
@@ -195,8 +262,8 @@ int main(int argc, char* argv[])
           FILE* df = fdopen(dfd, "wb");
           if (df) {
             size_t dw = fwrite(diagXml.c_str(), 1, diagXml.size(), df);
-            fclose(df);
-            if (dw == diagXml.size()) {
+            int close_result = fclose(df);
+            if (dw == diagXml.size() && close_result == 0) {
               fprintf(stderr, "[ColorBleed] Diagnostic XML written (%zu bytes) -> %s\n",
                       diagXml.size(), dst_path);
               printf("[ColorBleed] DIAGNOSTIC MODE: profile malformed, raw analysis written\n");
@@ -210,24 +277,37 @@ int main(int argc, char* argv[])
       }
       return 2;
     }
+    trace.Mark("profile-read-complete");
+    if (diagnostics) {
+      fprintf(stderr, "[ColorBleed] [diag] loaded_tag_entries=%zu\n",
+              profile.m_Tags.size());
+    }
 
     // Set up global state for crash recovery
     static std::string xml;
     xml.clear();
-    xml.reserve(40000000);
     g_xml_output = &xml;
     snprintf(g_dst_path, sizeof(g_dst_path), "%s", dst_path);
-    SetCrashRecoveryCallback(WritePartialOutput);
+    SetCrashRecoveryCallback(WritePartialOutputOnCrash);
 
+    trace.Mark("to-xml-enter");
     if (!profile.ToXml(xml)) {
+      trace.Mark("to-xml-failed");
+      SetCrashRecoveryCallback(nullptr);
       fprintf(stderr, "Unable to convert '%s' to xml\n", src_path);
       // Still try to write whatever we got
-      WritePartialOutput();
+      WritePartialOutput(false);
       g_xml_output = nullptr;
       return 3;
     }
+    trace.Mark("to-xml-complete");
+    SetCrashRecoveryCallback(nullptr);
+    if (diagnostics) {
+      fprintf(stderr, "[ColorBleed] [diag] xml_output_bytes=%zu\n", xml.size());
+    }
 
     // Clean path -- write full output with restricted permissions
+    trace.Mark("output-write-enter");
     int fd = open(dst_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) {
       fprintf(stderr, "Unable to open '%s'\n", dst_path);
@@ -243,10 +323,11 @@ int main(int argc, char* argv[])
     }
 
     size_t written = fwrite(xml.c_str(), 1, xml.size(), f);
-    fclose(f);
+    int close_result = fclose(f);
     g_xml_output = nullptr;
 
-    if (written == xml.size()) {
+    if (written == xml.size() && close_result == 0) {
+      trace.Mark("output-write-complete");
       printf("XML successfully created (%zu bytes)\n", xml.size());
       printf("[ColorBleed] Sanitize the outputs of Sensitive Information\n");
     } else {

@@ -107,6 +107,9 @@ struct PreflightResult {
   uint32_t profile_size = 0;
   uint32_t tag_count = 0;
   bool has_tag_array = false;
+  bool is_xml = false;
+  uint64_t input_bytes = 0;
+  uint64_t scanned_bytes = 0;
 
   void AddWarning(const char* id, const char* msg, PreflightSeverity sev) {
     warnings.push_back({id, msg, sev});
@@ -116,8 +119,15 @@ struct PreflightResult {
   void Report(const char* filename) const {
     fprintf(stderr, "\n[ColorBleed] Pre-flight scan: %s\n", filename);
     if (worst == PreflightSeverity::CLEAN) {
-      fprintf(stderr, "[ColorBleed] Pre-flight: CLEAN (%u tags, %u bytes)\n",
-              tag_count, profile_size);
+      if (is_xml) {
+        fprintf(stderr, "[ColorBleed] XML pre-flight: no heuristic matches in %llu/%llu bytes; "
+                        "XML parsing and profile validation have not run\n",
+                static_cast<unsigned long long>(scanned_bytes),
+                static_cast<unsigned long long>(input_bytes));
+      } else {
+        fprintf(stderr, "[ColorBleed] Pre-flight: CLEAN (%u tags, %u bytes)\n",
+                tag_count, profile_size);
+      }
       return;
     }
     for (const auto& w : warnings) {
@@ -152,6 +162,7 @@ static PreflightResult PreflightValidateICC(const char* filename) {
     return result;
   }
   size_t fileSize = st.st_size;
+  result.input_bytes = fileSize;
 
   if (fileSize < 132) {
     result.AddWarning("H0", "File too small for ICC header + tag count (< 132 bytes)",
@@ -712,6 +723,7 @@ static PreflightResult PreflightValidateICC(const char* filename) {
 #ifndef COLORBLEED_SKIP_XML_PREFLIGHT
 static PreflightResult PreflightValidateXML(const char* filename) {
   PreflightResult result;
+  result.is_xml = true;
 
   // Open first, then fstat on the fd to avoid TOCTOU
   int fd = open(filename, O_RDONLY);
@@ -729,6 +741,7 @@ static PreflightResult PreflightValidateXML(const char* filename) {
     return result;
   }
   size_t fileSize = st.st_size;
+  result.input_bytes = fileSize;
 
   if (fileSize == 0) {
     result.AddWarning("X0", "Empty XML file", PreflightSeverity::CRITICAL);
@@ -754,7 +767,8 @@ static PreflightResult PreflightValidateXML(const char* filename) {
 
   size_t checkSize = (fileSize < (1024*1024)) ? fileSize : (1024*1024);
   std::vector<uint8_t> head(checkSize);
-  if (fread(head.data(), 1, checkSize, fp) == checkSize) {
+  result.scanned_bytes = fread(head.data(), 1, checkSize, fp);
+  if (result.scanned_bytes == checkSize) {
     // Case-insensitive search for XXE patterns
     std::string lower;
     lower.reserve(head.size());
@@ -783,6 +797,9 @@ static PreflightResult PreflightValidateXML(const char* filename) {
       result.AddWarning("X4", "XML contains parameter entity (XXE amplification risk)",
                         PreflightSeverity::CRITICAL);
     }
+  } else {
+    result.AddWarning("X0", "Unable to read the complete XML pre-flight prefix",
+                      PreflightSeverity::CRITICAL);
   }
 
   fclose(fp);

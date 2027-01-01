@@ -1,0 +1,166 @@
+--- a/CRPC6-V5-Part1.xml
++++ b/CRPC6-V5-Part1.xml
+@@ -1,7 +1,7 @@
+ <?xml version="1.0" encoding="UTF-8"?>
+ <IccProfile>
+   <Header>
+-    <PreferredCMMType>RICC</PreferredCMMType>
++    <PreferredCMMType>RIMX</PreferredCMMType>
+     <ProfileVersion>5.00</ProfileVersion>
+     <ProfileSubClassVersion>1.00</ProfileSubClassVersion>
+     <ProfileDeviceClass>prtr</ProfileDeviceClass>
+@@ -18515,7 +18515,7 @@
+       </ObserverFuncs>
+       <StdIlluminant>F11</StdIlluminant>
+       <ColorTemperature>4000.00000000</ColorTemperature>
+-      <IlluminantSPD start="380.00000000." end="780.00000000" steps="81">
++      <IlluminantSPD start="380.00000000" end="780.00000000" steps="81">
+ 		 0.910000 0.630000 0.460000 0.370000 1.290000 12.680000 1.590000 1.790000 2.460000 3.330000 4.490000 33.940000 12.130000
+ 		 6.950000 7.190000 7.120000 6.720000 6.130000 5.460000 4.790000 5.660000 14.290000 14.960000 8.970000 4.720000 2.330000 1.470000
+ 		 1.100000 0.890000 0.830000 1.180000 4.900000 39.590000 72.840000 32.610000 7.520000 2.830000 1.960000 1.670000 4.430000
+--- a/CRPC6-V5-Part2.xml
++++ b/CRPC6-V5-Part2.xml
+@@ -1,7 +1,7 @@
+ <?xml version="1.0" encoding="UTF-8"?>
+ <IccProfile>
+   <Header>
+-    <PreferredCMMType>RICC</PreferredCMMType>
++    <PreferredCMMType>RIMX</PreferredCMMType>
+     <ProfileVersion>5.00</ProfileVersion>
+     <ProfileSubClassVersion>2.00</ProfileSubClassVersion>
+     <ProfileDeviceClass>prtr</ProfileDeviceClass>
+@@ -21684,7 +21684,7 @@
+     <spectralViewingConditionsTag> <spectralViewingConditionsType>
+       <StdObserver>CIE 1931 (two degree) standard observer</StdObserver>
+       <IlluminantXYZ X="154.27929688" Y="160.00000000" Z="131.94865417"/>
+-      <ObserverFuncs start="380.00000000" end="780.00000000" steps="81" Reserved="52685">
++      <ObserverFuncs start="380.00000000" end="780.00000000" steps="81" Reserved="0">
+        0.00137000 0.00224000 0.00424000 0.00765000 0.01431000 0.02319000 0.04351000 0.07763000
+        0.13438000 0.21477000 0.28389999 0.32850000 0.34828001 0.34806001 0.33620000 0.31869999
+        0.29080001 0.25110000 0.19536000 0.14210001 0.09564000 0.05795000 0.03201000 0.01470000
+@@ -21721,7 +21721,7 @@
+       </ObserverFuncs>
+       <StdIlluminant>Illuminant D50</StdIlluminant>
+       <ColorTemperature>5000.00000000</ColorTemperature>
+-      <IlluminantSPD start="380.00000000." end="780.00000000" steps="81" Reserved="52685">
++      <IlluminantSPD start="380.00000000" end="780.00000000" steps="81" Reserved="0">
+        24.45714760 27.14727974 29.83741379 39.54744339 49.25747299 52.85936356 56.46125412 58.22267914
+        59.98410034 58.87868500 57.77326965 66.27462006 74.77597046 80.98699951 87.19803619 88.88249207
+        90.56694031 90.94778442 91.32862091 93.20075226 95.07288361 93.50370789 91.93452454 93.81767273
+--- a/Lab_float-D65_2deg-Part1.xml
++++ b/Lab_float-D65_2deg-Part1.xml
+@@ -1,7 +1,7 @@
+ <?xml version="1.0" encoding="UTF-8"?>
+ <IccProfile>
+   <Header>
+-    <PreferredCMMType>RICC</PreferredCMMType>
++    <PreferredCMMType>RIMX</PreferredCMMType>
+     <ProfileVersion>5.00</ProfileVersion>
+     <ProfileDeviceClass>spac</ProfileDeviceClass>
+     <ProfileDeviceSubClass>pcc </ProfileDeviceSubClass>
+@@ -111,7 +111,7 @@
+       </ObserverFuncs>
+       <StdIlluminant>Illuminant D65</StdIlluminant>
+       <ColorTemperature>6500</ColorTemperature>
+-      <IlluminantSPD start="380.00000000." end="780.00000000" steps="81">
++      <IlluminantSPD start="380.00000000" end="780.00000000" steps="81">
+          49.975500   52.311800   54.648200   68.701500   82.754900   87.120400   91.486000
+          92.458900   93.431800   90.057000   86.682300   95.773600  104.865000  110.936000
+         117.008000  117.410000  117.812000  116.336000  114.861000  115.392000  115.923000
+--- a/XYZ_float-D65_2deg-Part1.xml
++++ b/XYZ_float-D65_2deg-Part1.xml
+@@ -1,7 +1,7 @@
+ <?xml version="1.0" encoding="UTF-8"?>
+ <IccProfile>
+   <Header>
+-    <PreferredCMMType>RICC</PreferredCMMType>
++    <PreferredCMMType>RIMX</PreferredCMMType>
+     <ProfileVersion>5.00</ProfileVersion>
+     <ProfileSubClassVersion>1.00</ProfileSubClassVersion>
+     <ProfileDeviceClass>spac</ProfileDeviceClass>
+@@ -112,7 +112,7 @@
+       </ObserverFuncs>
+       <StdIlluminant>Illuminant D65</StdIlluminant>
+       <ColorTemperature>6500</ColorTemperature>
+-      <IlluminantSPD start="380.00000000." end="780.00000000" steps="81">
++      <IlluminantSPD start="380.00000000" end="780.00000000" steps="81">
+          49.975500   52.311800   54.648200   68.701500   82.754900   87.120400   91.486000
+          92.458900   93.431800   90.057000   86.682300   95.773600  104.865000  110.936000
+         117.008000  117.410000  117.812000  116.336000  114.861000  115.392000  115.923000
+--- a/sRGB_D65_MAT.xml
++++ b/sRGB_D65_MAT.xml
+@@ -30,26 +30,26 @@
+       <MultiProcessElements InputChannels="3" OutputChannels="3">
+         <CurveSetElement InputChannels="3" OutputChannels="3">
+           <SegmentedCurve>
+-            <FormulaSegment Start="0" End="0.04045" FunctionType="0">
++            <FormulaSegment Start="-infinity" End="0.0405" FunctionType="0">
+               1.0 0.077399380804954 0.0 0.0 
+             </FormulaSegment>
+-            <FormulaSegment Start="0.0405" End="1" FunctionType="0">
++            <FormulaSegment Start="0.0405" End="+infinity" FunctionType="0">
+               2.4  0.947867298578199 0.0521327014218010 0.0
+             </FormulaSegment>
+           </SegmentedCurve>
+           <SegmentedCurve>
+-            <FormulaSegment Start="0" End="0.04045" FunctionType="0">
++            <FormulaSegment Start="-infinity" End="0.0405" FunctionType="0">
+               1.0 0.077399380804954 0.0 0.0 
+             </FormulaSegment>
+-            <FormulaSegment Start="0.0405" End="1" FunctionType="0">
++            <FormulaSegment Start="0.0405" End="+infinity" FunctionType="0">
+               2.4  0.947867298578199 0.0521327014218010 0.0
+             </FormulaSegment>
+           </SegmentedCurve>
+           <SegmentedCurve>
+-            <FormulaSegment Start="0" End="0.04045" FunctionType="0">
++            <FormulaSegment Start="-infinity" End="0.0405" FunctionType="0">
+               1.0 0.077399380804954 0.0 0.0 
+             </FormulaSegment>
+-            <FormulaSegment Start="0.0405" End="1" FunctionType="0">
++            <FormulaSegment Start="0.0405" End="+infinity" FunctionType="0">
+               2.4  0.947867298578199 0.0521327014218010 0.0
+             </FormulaSegment>
+           </SegmentedCurve>
+@@ -75,26 +75,26 @@
+         </MatrixElement>
+        <CurveSetElement InputChannels="3" OutputChannels="3">
+           <SegmentedCurve>
+-            <FormulaSegment Start="0" End="0.0031308" FunctionType="0">
++            <FormulaSegment Start="-infinity" End="0.0031308" FunctionType="0">
+               1.0 12.92 0.00000000 0.00000000 
+             </FormulaSegment>
+-            <FormulaSegment Start="0.0031308" End="1" FunctionType="3">
++            <FormulaSegment Start="0.0031308" End="+infinity" FunctionType="3">
+               0.416666666666667 1.055 1.0 0.0 -0.055
+             </FormulaSegment>
+           </SegmentedCurve>
+           <SegmentedCurve>
+-            <FormulaSegment Start="0" End="0.0031308" FunctionType="0">
++            <FormulaSegment Start="-infinity" End="0.0031308" FunctionType="0">
+               1.0 12.92 0.00000000 0.00000000 
+             </FormulaSegment>
+-            <FormulaSegment Start="0.0031308" End="1" FunctionType="3">
++            <FormulaSegment Start="0.0031308" End="+infinity" FunctionType="3">
+               0.416666666666667 1.055 1.0 0.0 -0.055
+             </FormulaSegment>
+           </SegmentedCurve>
+           <SegmentedCurve>
+-            <FormulaSegment Start="0" End="0.0031308" FunctionType="0">
++            <FormulaSegment Start="-infinity" End="0.0031308" FunctionType="0">
+               1.0 12.92 0.00000000 0.00000000 
+             </FormulaSegment>
+-            <FormulaSegment Start="0.0031308" End="1" FunctionType="3">
++            <FormulaSegment Start="0.0031308" End="+infinity" FunctionType="3">
+               0.416666666666667 1.055 1.0 0.0 -0.055
+             </FormulaSegment>
+           </SegmentedCurve>
+@@ -136,7 +136,7 @@
+       </ObserverFuncs>
+       <StdIlluminant>D65</StdIlluminant>
+       <ColorTemperature>6500.00000000</ColorTemperature>
+-      <IlluminantSPD start="380.00000000." end="780.00000000" steps="81">
++      <IlluminantSPD start="380.00000000" end="780.00000000" steps="81">
+ 		49.975500 52.311800 54.648200 68.701500 82.754900 87.120400 91.486000 92.458900 93.431800 90.057000 86.682300 95.773600 104.865000 110.936000 117.008000 117.410000 117.812000 116.336000 114.861000 115.392000 115.923000 112.367000 108.811000 109.082000 109.354000 108.578000 107.802000 106.296000 104.790000 106.239000 107.689000 106.047000 104.405000 104.225000 104.046000 102.023000 100.000000 98.167100 96.334200 96.061100 95.788000 92.236800 88.685600 89.345900 90.006200 89.802600 89.599100 88.648900 87.698700 85.493600 83.288600 83.493900 83.699200 81.863000 80.026800 80.120700 80.214600 81.246200 82.277800 80.281000 78.284200 74.002700 69.721300 70.665200 71.609100 72.979000 74.349000 67.976500 61.604000 65.744800 69.885600 72.486300 75.087000 69.339800 63.592700 55.005400 46.418200 56.611800 66.805400 65.094100 63.382800
+       </IlluminantSPD>
+       <SurroundXYZ X="0.9504000000" Y="1.0000000000" Z="1.0889000000"/>

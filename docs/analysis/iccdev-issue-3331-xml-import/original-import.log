@@ -1,0 +1,123 @@
+[ColorBleed] XML->ICC sandboxed conversion
+[ColorBleed] Build: IccProfLib 2.4.2.6+81ee7f1, IccLibXML 2.4.2.6+81ee7f1
+[ColorBleed] Input:  /home/xss/research/iccDEV/Testing/issue-3331/CRPC6-V5-Part1.xml
+[ColorBleed] Output: /tmp/colorbleed-issue3331-loop.xgXLcW/reviewed-profiles/CRPC6-V5-Part1.icc
+
+[ColorBleed] Pre-flight scan: /home/xss/research/iccDEV/Testing/issue-3331/CRPC6-V5-Part1.xml
+[ColorBleed] XML pre-flight: no heuristic matches in 1048576/22077376 bytes; XML parsing and profile validation have not run
+Warning! - Unknown 'RICC' = 52494343: Unregistered CMM signature.
+[ColorBleed] Validation: library=WARNING wrapper=OK effective=WARNING
+[ColorBleed] Saved: /tmp/colorbleed-issue3331-loop.xgXLcW/reviewed-profiles/CRPC6-V5-Part1.icc (6254588 bytes)
+Profile parsed and saved with validation warnings
+[ColorBleed] Review the outputs for Sensitive Information
+
++------------------------------------------------------+
+| ColorBleed Sandbox Report                           |
++------------------------------------------------------+
+| Operation: XML -> ICC                               |
+| File:      /home/xss/research/iccDEV/Testing/issue- |
+| Status:    PROCESS EXIT (code 0)                    |
++------------------------------------------------------+
+[ColorBleed] Full file: /home/xss/research/iccDEV/Testing/issue-3331/CRPC6-V5-Part1.xml
+
+
+[ColorBleed] XML->ICC sandboxed conversion
+[ColorBleed] Build: IccProfLib 2.4.2.6+81ee7f1, IccLibXML 2.4.2.6+81ee7f1
+[ColorBleed] Input:  /home/xss/research/iccDEV/Testing/issue-3331/CRPC6-V5-Part2.xml
+[ColorBleed] Output: /tmp/colorbleed-issue3331-loop.xgXLcW/reviewed-profiles/CRPC6-V5-Part2.icc
+
+[ColorBleed] Pre-flight scan: /home/xss/research/iccDEV/Testing/issue-3331/CRPC6-V5-Part2.xml
+[ColorBleed] XML pre-flight: no heuristic matches in 1048576/19141765 bytes; XML parsing and profile validation have not run
+Warning! - Unknown 'RICC' = 52494343: Unregistered CMM signature.
+[ColorBleed] NONCOMPLIANT (wrapper check): tag=0x7376636E ObserverFuncs Reserved=52685 (0xCDCD); expected zero. Source value preserved.
+[ColorBleed] NONCOMPLIANT (wrapper check): tag=0x7376636E IlluminantSPD Reserved=52685 (0xCDCD); expected zero. Source value preserved.
+[ColorBleed] Validation: library=WARNING wrapper=NONCOMPLIANT effective=NONCOMPLIANT
+[ColorBleed] Saved: /tmp/colorbleed-issue3331-loop.xgXLcW/reviewed-profiles/CRPC6-V5-Part2.icc (4360296 bytes)
+Profile parsed.  Profile is invalid, but saved correctly
+[ColorBleed] Review the outputs for Sensitive Information
+
++------------------------------------------------------+
+| ColorBleed Sandbox Report                           |
++------------------------------------------------------+
+| Operation: XML -> ICC                               |
+| File:      /home/xss/research/iccDEV/Testing/issue- |
+| Status:    PROCESS EXIT (code 0)                    |
++------------------------------------------------------+
+[ColorBleed] Full file: /home/xss/research/iccDEV/Testing/issue-3331/CRPC6-V5-Part2.xml
+
+
+[ColorBleed] XML->ICC sandboxed conversion
+[ColorBleed] Build: IccProfLib 2.4.2.6+81ee7f1, IccLibXML 2.4.2.6+81ee7f1
+[ColorBleed] Input:  /home/xss/research/iccDEV/Testing/issue-3331/Lab_float-D65_2deg-Part1.xml
+[ColorBleed] Output: /tmp/colorbleed-issue3331-loop.xgXLcW/reviewed-profiles/Lab_float-D65_2deg-Part1.icc
+
+[ColorBleed] Pre-flight scan: /home/xss/research/iccDEV/Testing/issue-3331/Lab_float-D65_2deg-Part1.xml
+[ColorBleed] XML pre-flight: no heuristic matches in 8310/8310 bytes; XML parsing and profile validation have not run
+Warning! - Unknown 'RICC' = 52494343: Unregistered CMM signature.
+Information - AToB1Tag: No processing elements - equal channel counts, applied as an identity transform.
+Information - BToA1Tag: No processing elements - equal channel counts, applied as an identity transform.
+Warning! - spectralViewingConditionsTag::>illuminantXYZ - XYZNumber Y is possibly normalized; Y should carry absolute luminance in cd/m^2.
+[ColorBleed] Validation: library=WARNING wrapper=OK effective=WARNING
+[ColorBleed] Saved: /tmp/colorbleed-issue3331-loop.xgXLcW/reviewed-profiles/Lab_float-D65_2deg-Part1.icc (2144 bytes)
+Profile parsed and saved with validation warnings
+[ColorBleed] Review the outputs for Sensitive Information
+
++------------------------------------------------------+
+| ColorBleed Sandbox Report                           |
++------------------------------------------------------+
+| Operation: XML -> ICC                               |
+| File:      /home/xss/research/iccDEV/Testing/issue- |
+| Status:    PROCESS EXIT (code 0)                    |
++------------------------------------------------------+
+[ColorBleed] Full file: /home/xss/research/iccDEV/Testing/issue-3331/Lab_float-D65_2deg-Part1.xml
+
+
+[ColorBleed] XML->ICC sandboxed conversion
+[ColorBleed] Build: IccProfLib 2.4.2.6+81ee7f1, IccLibXML 2.4.2.6+81ee7f1
+[ColorBleed] Input:  /home/xss/research/iccDEV/Testing/issue-3331/XYZ_float-D65_2deg-Part1.xml
+[ColorBleed] Output: /tmp/colorbleed-issue3331-loop.xgXLcW/reviewed-profiles/XYZ_float-D65_2deg-Part1.icc
+
+[ColorBleed] Pre-flight scan: /home/xss/research/iccDEV/Testing/issue-3331/XYZ_float-D65_2deg-Part1.xml
+[ColorBleed] XML pre-flight: no heuristic matches in 8368/8368 bytes; XML parsing and profile validation have not run
+Warning! - Unknown 'RICC' = 52494343: Unregistered CMM signature.
+Information - AToB1Tag: No processing elements - equal channel counts, applied as an identity transform.
+Information - BToA1Tag: No processing elements - equal channel counts, applied as an identity transform.
+Warning! - spectralViewingConditionsTag::>illuminantXYZ - XYZNumber Y is possibly normalized; Y should carry absolute luminance in cd/m^2.
+[ColorBleed] Validation: library=WARNING wrapper=OK effective=WARNING
+[ColorBleed] Saved: /tmp/colorbleed-issue3331-loop.xgXLcW/reviewed-profiles/XYZ_float-D65_2deg-Part1.icc (2144 bytes)
+Profile parsed and saved with validation warnings
+[ColorBleed] Review the outputs for Sensitive Information
+
++------------------------------------------------------+
+| ColorBleed Sandbox Report                           |
++------------------------------------------------------+
+| Operation: XML -> ICC                               |
+| File:      /home/xss/research/iccDEV/Testing/issue- |
+| Status:    PROCESS EXIT (code 0)                    |
++------------------------------------------------------+
+[ColorBleed] Full file: /home/xss/research/iccDEV/Testing/issue-3331/XYZ_float-D65_2deg-Part1.xml
+
+
+[ColorBleed] XML->ICC sandboxed conversion
+[ColorBleed] Build: IccProfLib 2.4.2.6+81ee7f1, IccLibXML 2.4.2.6+81ee7f1
+[ColorBleed] Input:  /home/xss/research/iccDEV/Testing/issue-3331/sRGB_D65_MAT.xml
+[ColorBleed] Output: /tmp/colorbleed-issue3331-loop.xgXLcW/reviewed-profiles/sRGB_D65_MAT.icc
+
+[ColorBleed] Pre-flight scan: /home/xss/research/iccDEV/Testing/issue-3331/sRGB_D65_MAT.xml
+[ColorBleed] XML pre-flight: no heuristic matches in 63572/63572 bytes; XML parsing and profile validation have not run
+SegmentedCurve segment 1 has Start="0", but the first segment starts at -infinity
+Unable to parse element of type CIccMpeXmlCurveSet
+Unable to parse element (CurveSetElement) starting on line 31
+Unable to Parse "multiProcessElementType" (multiProcessElementType) Tag on line 28
+
+Unable to Parse '/home/xss/research/iccDEV/Testing/issue-3331/sRGB_D65_MAT.xml'
+[ColorBleed] Output was not written for this input: /tmp/colorbleed-issue3331-loop.xgXLcW/reviewed-profiles/sRGB_D65_MAT.icc
+
++------------------------------------------------------+
+| ColorBleed Sandbox Report                           |
++------------------------------------------------------+
+| Operation: XML -> ICC                               |
+| File:      /home/xss/research/iccDEV/Testing/issue- |
+| Status:    SOFT FAILURE (code 1)                    |
++------------------------------------------------------+
+[ColorBleed] Full file: /home/xss/research/iccDEV/Testing/issue-3331/sRGB_D65_MAT.xml

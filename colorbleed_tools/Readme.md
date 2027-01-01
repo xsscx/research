@@ -17,6 +17,29 @@ ICC Color Profile research tools to load & store unsafe file representations.
 | `iccDumpAll` | Enhanced ICC profile dump with full v5/iccMAX MPE element detail |
 | `iccDiagnosticLoad` | Deep diagnostic ICC profile loader with IO tracing (build from source) |
 
+### XML conversion diagnostics
+
+`iccToXml_unsafe` and `iccFromXml_unsafe` accept `--diagnostics` after the
+output path. It writes bounded structure, stage, elapsed time, CPU, page fault,
+and resident memory details to stderr. The last `stage=...-enter` line locates
+the operation in progress if a child crashes or times out. `stack_mapping_kb`
+is the virtual stack mapping size, not measured stack use.
+`icc_realloc_accepted_bytes` is cumulative allocation demand through the
+iccDEV allocator override, not current heap occupancy.
+
+```
+./iccToXml_unsafe input.icc output.xml --diagnostics
+./iccFromXml_unsafe input.xml output.icc --diagnostics
+./iccToXml_unsafe input.icc --inspect-only
+./iccFromXml_unsafe input.xml --inspect-only
+```
+
+Inspection reads the raw ICC header or streams the XML structure without
+entering iccDEV conversion or evaluating Calculator elements. The XML view
+reports element counts, depth, the first Calculator line, and malformed
+spectral range attributes. It does not establish semantic profile validity.
+No output file is created in inspection mode.
+
 ### iccDumpAll
 
 Enhanced replacement for upstream `iccDumpProfile`. Core behavior is function-identical

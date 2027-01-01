@@ -124,11 +124,14 @@ static std::string XmlEscape(const char* s) {
       case '"':  out += "&quot;"; break;
       case '\'': out += "&apos;"; break;
       default:
-        if (static_cast<unsigned char>(*s) >= 0x20 || *s == '\n' || *s == '\t')
+        if ((static_cast<unsigned char>(*s) >= 0x20 &&
+             static_cast<unsigned char>(*s) <= 0x7e) ||
+            *s == '\n' || *s == '\r' || *s == '\t')
           out += *s;
         else {
           char esc[8];
-          snprintf(esc, sizeof(esc), "&#x%02X;", static_cast<unsigned char>(*s));
+          // XML 1.0 forbids most control bytes, even as character references.
+          snprintf(esc, sizeof(esc), "\\x%02X", static_cast<unsigned char>(*s));
           out += esc;
         }
     }
@@ -141,7 +144,7 @@ static std::string XmlCommentEscape(const char* value) {
   size_t offset = 0;
   while ((offset = escaped.find("--", offset)) != std::string::npos) {
     escaped.replace(offset, 2, "- -");
-    offset += 3;
+    offset += 2;
   }
   if (!escaped.empty() && escaped.back() == '-') {
     escaped += ' ';
@@ -274,7 +277,7 @@ static bool GenerateDiagnosticXml(const char* icc_path,
       static_cast<uint8_t>(sig & 0xFF)
     };
     DiagSanitizeSig(raw, s);
-    return std::string(s);
+    return XmlEscape(s);
   };
 
   // -- Generate XML --
