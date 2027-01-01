@@ -92,7 +92,6 @@ Windows notes: `docs/iccDEV/shell-helpers/windows.md`.
   repository's `.github/workflows/ci-code-coverage.yml`.
 - An iccDEV PR is green when its `Pre-flight checks` job and `ci-risk-analysis`
   workflow pass along with the build and test jobs.
-- Optional checklist: the `upstream-pr-readiness` skill.
 
 ## Prior Context
 

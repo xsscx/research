@@ -21,7 +21,6 @@ working inside a safe channel, not a rigid line (see `../AGENTS.md`).
 | Investigate a bug or security issue | `pocs/`, `analysis/`, `cve/iccDEV-CVE-Report.md` |
 | File an upstream issue | `../.github/prompts/upstream-issue-filing.prompt.md` |
 | Reproduce or bisect an iccDEV bug | `../.github/prompts/iccdev-bisect-reproduction.prompt.md` |
-| Prepare an upstream PR | `governance/UPSTREAM_PR_READINESS.md`, `../.github/skills/upstream-pr-readiness/SKILL.md` |
 | Study prior upstream PR history | `governance/incidents/` |
 | Run or review tests | `Testing/README.md` |
 | Apply the code-first fuzzing and artifact-validation policy | `Testing/README.md#fuzzing-development-policy` |

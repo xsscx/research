@@ -170,6 +170,5 @@ the branch.
 ## References
 
 - `.github/prompts/iccdev-linear-stack-rebase.prompt.md` -- one-shot agent prompt
-- `.github/skills/upstream-pr-readiness/SKILL.md` -- PR authorization notes
 - `.github/skills/upstream-sync/SKILL.md` -- CFL patch reconciliation workflow
 - `.github/skills/version-bump/SKILL.md` -- upstream version sync workflow
